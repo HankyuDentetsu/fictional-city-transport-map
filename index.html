@@ -10,6 +10,7 @@
     <header class="topbar">
       <div class="brand"><span class="brand-mark">▦</span><span>架空城市交通绘图台</span></div>
       <div class="project-name"><label for="projectTitle">城市名称</label><input id="projectTitle" value="新曙光市" /></div>
+      <div class="global-search"><input id="globalSearch" type="search" placeholder="搜索道路、站点、建筑、区域或文字" aria-label="搜索已命名内容" autocomplete="off" /><div id="searchResults" class="search-results" hidden></div></div>
       <div class="file-actions">
         <button id="undoAction" class="quiet history-action" title="撤销 (Ctrl+Z)" aria-label="撤销" disabled>↶</button>
         <button id="redoAction" class="quiet history-action" title="重做 (Ctrl+Y)" aria-label="重做" disabled>↷</button>
@@ -36,6 +37,7 @@
           <div><button id="levelDown" title="降低一层（↓）">↓</button><button id="levelUp" title="升高一层（↑）">↑</button></div>
         </div>
         <button class="tool" data-tool="station" title="单击放置站点 (S)"><span>◉</span>站点</button>
+        <button class="tool" data-tool="transfer" title="依次点击站点，右键完成换乘连接"><span>⇄</span>换乘站</button>
         <button class="tool" data-tool="building" title="逐点绘制建筑轮廓，右键结束 (G)"><span>▣</span>建筑</button>
         <button class="tool" data-tool="area" title="逐点绘制自定义区域，右键结束 (A)"><span>▧</span>区域</button>
         <button class="tool" data-tool="label" title="单击放置地名或路名 (L)"><span>Ｔ</span>文字</button>
@@ -66,13 +68,15 @@
             </div>
             <button id="zoomIn" class="view-icon" title="放大">＋</button>
             <div class="zoom-slider-wrap">
-              <input id="zoomSlider" type="range" min="10" max="500" step="5" value="100" aria-label="地图缩放比例" />
+              <input id="zoomSlider" type="range" min="5" max="500" step="5" value="100" aria-label="地图缩放比例" />
             </div>
             <button id="zoomOut" class="view-icon" title="缩小">−</button>
             <button id="fitMap" class="view-text" title="适配全部地图内容">适配</button>
             <button id="resetView" class="view-text" title="恢复初始视图">100%</button>
           </nav>
           <div id="emptyTip" class="empty-tip">选择左侧工具，开始构建你的城市</div>
+          <div class="axis-control axis-x" aria-label="水平移动地图"><button type="button" data-axis-pan="left" title="向左移动">◀</button><div id="panXBar" class="map-axis-scrollbar" data-axis="x" role="slider" aria-label="水平移动地图" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="500" tabindex="0"><div class="map-axis-thumb"></div></div><button type="button" data-axis-pan="right" title="向右移动">▶</button></div>
+          <div class="axis-control axis-y" aria-label="垂直移动地图"><button type="button" data-axis-pan="up" title="向上移动">▲</button><div id="panYBar" class="map-axis-scrollbar" data-axis="y" role="slider" aria-label="垂直移动地图" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="500" tabindex="0"><div class="map-axis-thumb"></div></div><button type="button" data-axis-pan="down" title="向下移动">▼</button></div>
         </div>
       </section>
 
@@ -93,6 +97,7 @@
             <button id="resetTransitLabelPosition" class="quiet full-width">重置名称位置</button>
           </div>
           <div class="control" id="labelSizeControl"><label for="labelSize">字号 <output id="labelSizeValue">22</output></label><input id="labelSize" type="range" min="12" max="42" value="22" /></div>
+          <div class="control" id="stationTransferControl" hidden><label>地铁站属性</label><label class="inline-check"><input id="stationTransfer" type="checkbox" /> 换乘站</label></div>
           <button id="applyStyle" class="full">应用到已选对象</button>
           <div id="extensionControl" class="control extension-control" hidden>
             <label>延长线路</label>
@@ -119,13 +124,14 @@
         </section>
         <section class="layers">
           <p class="panel-title">图层</p>
-          <label class="layer"><input type="checkbox" data-layer="roads" checked />道路 <span id="roadCount">0</span></label>
-          <label class="layer"><input type="checkbox" data-layer="buses" checked />公交线路 <span id="busCount">0</span></label>
-          <label class="layer"><input type="checkbox" data-layer="metros" checked />地铁线路 <span id="metroCount">0</span></label>
+          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="roads" checked />道路 <span id="roadCount">0</span></label><details class="layer-details" open><summary>展开道路</summary><div id="roadLayerList" class="layer-sublist"></div></details></div>
+          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="buses" checked />公交线路 <span id="busCount">0</span></label><details class="layer-details"><summary>展开公交线路</summary><div id="busLayerList" class="layer-sublist"></div></details></div>
+          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="metros" checked />地铁线路 <span id="metroCount">0</span></label><details class="layer-details"><summary>展开地铁线路</summary><div id="metroLayerList" class="layer-sublist"></div></details></div>
           <label class="layer"><input type="checkbox" data-layer="stations" checked />站点 <span id="stationCount">0</span></label>
           <label class="layer"><input type="checkbox" data-layer="buildings" checked />建筑 <span id="buildingCount">0</span></label>
           <label class="layer"><input type="checkbox" data-layer="areas" checked />区域 <span id="areaCount">0</span></label>
           <label class="layer"><input type="checkbox" data-layer="labels" checked />文字 <span id="labelCount">0</span></label>
+          <details class="layer-details"><summary>层级展开</summary><div id="levelLayerList" class="layer-sublist"></div></details>
         </section>
         <section class="help">
           <p class="panel-title">使用说明</p>
@@ -135,6 +141,10 @@
           <p>建筑与区域：逐点绘制边界，右键闭合并输入名称。</p>
           <p>路口：平交时两路保持同层；需要立交时，把其中一条设置为桥梁或隧道。</p>
           <p>站点和文字：单击画布后输入名称。道路名称也可直接填写在线段名称中。</p>
+          <p>视图：右侧方向键、底部水平条和右侧垂直条都可以移动地图，缩放最低支持 5%。</p>
+          <p>图层：展开线路或层级列表，可单独查看某条线路或某个道路/地铁层级；选中站点后可标记为换乘站。</p>
+          <p>换乘：选择左侧“换乘站”工具，依次点击两座或多座地铁站，右键提交连接。</p>
+          <p>搜索：使用顶部搜索栏查找所有已命名对象，点击结果会自动定位。</p>
         </section>
       </aside>
     </main>

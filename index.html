@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>架空城市交通绘图台</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=sidebar-visibility" />
   </head>
   <body>
     <header class="topbar">
@@ -22,7 +22,7 @@
     </header>
 
     <main class="workspace">
-      <aside class="toolbar" aria-label="绘图工具">
+      <aside id="drawingSidebar" class="toolbar" aria-label="绘图工具">
         <p class="tool-heading">绘制</p>
         <button class="tool active" data-tool="select" title="选择 / 拖动画布 (V)"><span>⌖</span>选择</button>
         <button class="tool" data-tool="road" title="绘制中可切换直线与曲线，右键结束 (R)"><span>╱</span>道路</button>
@@ -48,7 +48,12 @@
       </aside>
 
       <section class="map-panel">
-        <div class="map-status"><span id="toolStatus">选择：单击对象进行编辑，拖动空白处平移</span><span class="view-summary"><span id="viewPosition">X 0 · Y 0</span><span id="zoomStatus">100%</span></span></div>
+        <div class="map-status">
+          <button type="button" class="sidebar-toggle" data-sidebar-toggle="left" aria-controls="drawingSidebar" aria-expanded="true" title="隐藏绘图工具">绘图工具</button>
+          <span id="toolStatus">选择：单击对象进行编辑，拖动空白处平移</span>
+          <span class="view-summary"><span id="viewPosition">X 0 · Y 0</span><span id="zoomStatus">100%</span></span>
+          <button type="button" class="sidebar-toggle" data-sidebar-toggle="right" aria-controls="inspectorSidebar" aria-expanded="true" title="隐藏样式与图层">样式与图层</button>
+        </div>
         <div id="mapViewport" class="map-viewport">
           <svg id="mapSvg" viewBox="0 0 1600 1000" xmlns="http://www.w3.org/2000/svg" aria-label="城市交通地图画布">
             <defs>
@@ -82,10 +87,13 @@
         </div>
       </section>
 
-      <aside class="inspector">
+      <aside id="inspectorSidebar" class="inspector" aria-label="样式与图层">
         <section>
           <p class="panel-title">样式</p>
           <div class="control"><label for="objectName">名称</label><input id="objectName" placeholder="未命名" /></div>
+          <div id="objectTextVisibility" class="control" hidden>
+            <label class="inline-check"><input id="showObjectText" type="checkbox" checked /> 显示此对象的文字</label>
+          </div>
           <div class="control"><label for="objectColor">颜色</label><input id="objectColor" type="color" value="#326c8a" /></div>
           <div class="control" id="widthControl"><label for="objectWidth">线宽 <output id="widthValue">10</output></label><input id="objectWidth" type="range" min="3" max="30" value="10" /></div>
           <div class="control" id="roadClassControl"><label for="roadClass">道路等级</label><select id="roadClass"><option value="expressway">高速公路</option><option value="primary">一级道路</option><option value="secondary">二级道路</option><option value="local">小路</option></select></div>
@@ -134,11 +142,27 @@
           <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="buses" checked />公交线路 <span id="busCount">0</span></label><details class="layer-details"><summary>展开公交线路</summary><div id="busLayerList" class="layer-sublist"></div></details></div>
           <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="metros" checked />地铁线路 <span id="metroCount">0</span></label><details class="layer-details"><summary>展开地铁线路</summary><div id="metroLayerList" class="layer-sublist"></div></details></div>
           <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="railways" checked />铁路 <span id="railwayCount">0</span></label><details class="layer-details"><summary>展开铁路</summary><div id="railwayLayerList" class="layer-sublist"></div></details></div>
-          <label class="layer"><input type="checkbox" data-layer="stations" checked />地铁站 <span id="stationCount">0</span></label>
-          <label class="layer"><input type="checkbox" data-layer="railStations" checked />火车站 <span id="railStationCount">0</span></label>
+          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="stations" checked />地铁站 <span id="stationCount">0</span></label><details class="layer-details"><summary>按地铁线路展开</summary><div id="stationLayerList" class="layer-sublist station-layer-list"></div></details></div>
+          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="railStations" checked />火车站 <span id="railStationCount">0</span></label><details class="layer-details"><summary>按铁路线路展开</summary><div id="railStationLayerList" class="layer-sublist station-layer-list"></div></details></div>
           <label class="layer"><input type="checkbox" data-layer="buildings" checked />建筑 <span id="buildingCount">0</span></label>
           <label class="layer"><input type="checkbox" data-layer="areas" checked />区域 <span id="areaCount">0</span></label>
-          <label class="layer"><input type="checkbox" data-layer="labels" checked />文字 <span id="labelCount">0</span></label>
+          <div class="layer-group">
+            <label class="layer"><input type="checkbox" id="showMapText" checked />地图文字</label>
+            <details class="layer-details">
+              <summary>按类别显示文字</summary>
+              <div class="layer-sublist">
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="roads" checked />道路名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="buses" checked />公交线路名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="metros" checked />地铁线路名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="railways" checked />铁路名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="stations" checked />地铁站名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="railStations" checked />火车站名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="buildings" checked />建筑名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="areas" checked />区域名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="labels" data-layer="labels" checked />独立文字 <span id="labelCount">0</span></label>
+              </div>
+            </details>
+          </div>
           <details class="layer-details"><summary>层级展开</summary><div id="levelLayerList" class="layer-sublist"></div></details>
         </section>
         <section class="help">
@@ -157,6 +181,6 @@
       </aside>
     </main>
     <div id="toast" class="toast" role="status"></div>
-    <script src="app.js?v=transit-presets-20261224-5"></script>
+    <script src="app.js?v=sidebar-visibility"></script>
   </body>
 </html>

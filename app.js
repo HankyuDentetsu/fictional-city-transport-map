@@ -16,7 +16,10 @@
   const MAX_ROAD_LABELS = 4;
   const sampledGeometryCache = new WeakMap();
   const objectBoundsCache = new WeakMap();
-  const stationTransferCache = new WeakMap();
+  const STATION_ATTACHMENT_TOLERANCE = 1.5;
+  const LEGACY_STATION_ATTACHMENT_TOLERANCE = 10;
+  const stationMembershipCache = { stations:null, railStations:null };
+  const stationListOpen = { stations:new Set(), railStations:new Set() };
   let roadNetworkCache = null, metroNetworkCache = null, railwayNetworkCache = null, previewFrame = 0, pendingPreviewPosition = null, panFrame = 0, pendingPanPosition = null, viewRenderTimer = 0, history = [], historyIndex = -1, labelDrag = null;
   const hiddenLineIds = { roads:new Set(), buses:new Set(), metros:new Set(), railways:new Set() }, hiddenLevels = new Set();
   function resetLayerFilters(){Object.values(hiddenLineIds).forEach(set=>set.clear());hiddenLevels.clear();}
@@ -25,6 +28,7 @@
   const pointString = points => points.map(p => `${p.x},${p.y}`).join(' ');
   const midpoint = pts => pts[Math.floor(pts.length / 2)];
   const visible = k => document.querySelector(`[data-layer="${k}"]`).checked;
+  const mapTextVisible = (kind, obj) => obj?.textHidden !== true && $('#showMapText').checked && $(`[data-text-kind="${kind}"]`).checked;
   const clamp = (value,min,max) => Math.max(min,Math.min(max,value));
   const zoomPercent = () => 100 * INITIAL_VIEW.w / view.w;
 
@@ -77,10 +81,170 @@
   function scheduleViewportRender(delay=90){clearTimeout(viewRenderTimer);viewRenderTimer=setTimeout(()=>{viewRenderTimer=0;render();},delay);}
   function lineVisible(kind,obj){return !hiddenLineIds[kind]?.has(obj.id);}
   function levelVisible(level){return !hiddenLevels.has(level);}
+  function stationGroups(kind){
+    const lines=kind==='stations'?data.metros:data.railways,stations=data[kind],transferLinks=kind==='stations'?data.transferLinks:null,transferSignature=(transferLinks||[]).map(link=>`${link.a}:${link.b}`).join('|'),cached=stationMembershipCache[kind];
+    if(cached&&cached.lines===lines&&cached.stations===stations&&cached.transferLinks===transferLinks&&cached.transferSignature===transferSignature&&cached.lineState.length===lines.length&&cached.stationState.length===stations.length&&lines.every((line,index)=>{const state=cached.lineState[index];return state.line===line&&state.points===line.points&&state.modes===line.segmentModes&&state.levels===line.segmentLevels&&state.elevation===line.elevation&&state.curved===line.curved;})&&stations.every((station,index)=>{const state=cached.stationState[index];return state.station===station&&state.x===station.x&&state.y===station.y&&state.level===station.level&&state.lineId===station.lineId&&state.segmentIndex===station.segmentIndex&&state.lineIds===station.lineIds;}))return cached.groups;
+    const memberships = new Map();
+    const linesById = new Map(lines.map(line => [line.id, line]));
+    for (const station of stations) {
+      const attachments = new Map();
+      const primaryLine = linesById.get(station.lineId);
+      const primarySnap = primaryLine && snapToLine(station, primaryLine);
+      const level = Number.isFinite(station.level) ? station.level :
+        primarySnap ? segmentLevel(primaryLine, primarySnap.segment) : null;
+      let nearest = null;
+      for (const line of lines) {
+        let snap = snapToLine(station, line, level);
+        // Explicit connections (including legacy vertices created by clicking a station)
+        // may join different levels. An interior crossing alone is not a stop.
+        if ((!snap || snap.distance > STATION_ATTACHMENT_TOLERANCE) &&
+            (line === primaryLine || line.points.some(point =>
+              Math.hypot(point.x - station.x, point.y - station.y) <=
+              (point.stationId === station.id ? STATION_ATTACHMENT_TOLERANCE : 0.1)))) {
+          const connected = snapToLine(station, line);
+          if (connected && connected.distance <= STATION_ATTACHMENT_TOLERANCE) snap = connected;
+        }
+        if (!snap) continue;
+        if (snap.distance <= STATION_ATTACHMENT_TOLERANCE) {
+          attachments.set(line.id, snap);
+        } else if (snap.distance <= LEGACY_STATION_ATTACHMENT_TOLERANCE &&
+                   (!nearest || snap.distance < nearest.snap.distance ||
+                    (snap.distance === nearest.snap.distance && line.id === station.lineId))) {
+          nearest = { lineId: line.id, snap };
+        }
+      }
+
+      // Older maps and edited curves can leave stations slightly off the current track.
+      // A nearby track can recover an otherwise unassigned station, but cannot add a transfer.
+      if (!attachments.size && nearest) attachments.set(nearest.lineId, nearest.snap);
+
+      if (!attachments.has(station.lineId)) {
+        let closestId;
+        let closestDistance = Infinity;
+        for (const [lineId, snap] of attachments) {
+          if (snap.distance >= closestDistance) continue;
+          closestId = lineId;
+          closestDistance = snap.distance;
+        }
+        if (station.lineId && !station.lineNumbers && station.stationNumber) {
+          station.lineNumbers = { [station.lineId]: station.stationNumber };
+        }
+        if (closestId === undefined) delete station.lineId;
+        else station.lineId = closestId;
+      }
+
+      const primary = attachments.get(station.lineId);
+      if (primary) station.segmentIndex = primary.segment;
+      else delete station.segmentIndex;
+
+      station.lineLevels = Object.fromEntries([...attachments].map(([lineId, snap]) =>
+        [lineId, segmentLevel(linesById.get(lineId), snap.segment)]));
+
+      const lineIds = [...attachments.keys()].sort();
+      if (!Array.isArray(station.lineIds) || lineIds.length !== station.lineIds.length ||
+          lineIds.some((id, index) => id !== station.lineIds[index])) {
+        station.lineIds = lineIds;
+      }
+      memberships.set(station.id, attachments.keys());
+    }
+    const neighbors = new Map(stations.map(station => [station.id, []]));
+    for (const link of transferLinks || []) {
+      if (!neighbors.has(link.a) || !neighbors.has(link.b)) continue;
+      neighbors.get(link.a).push(link.b);
+      neighbors.get(link.b).push(link.a);
+    }
+
+    const visited = new Set();
+    const groups = [];
+    const groupByStation = new Map();
+    for (const station of stations) {
+      if (visited.has(station.id)) continue;
+      const pending = [station.id];
+      const members = new Set(pending);
+      visited.add(station.id);
+      while (pending.length) {
+        for (const neighbor of neighbors.get(pending.pop())) {
+          if (visited.has(neighbor)) continue;
+          visited.add(neighbor);
+          members.add(neighbor);
+          pending.push(neighbor);
+        }
+      }
+      const group = { members: [], byLine: new Map() };
+      groups.push(group);
+      for (const id of members) groupByStation.set(id, group);
+    }
+
+    // Visit members in map order so each line has a stable representative.
+    for (const station of stations) {
+      const group = groupByStation.get(station.id);
+      group.members.push(station);
+      for (const lineId of memberships.get(station.id)) {
+        const existing = group.byLine.get(lineId);
+        if (!existing || (station.lineId === lineId && existing.lineId !== lineId)) {
+          group.byLine.set(lineId, station);
+        }
+      }
+    }
+
+    stationMembershipCache[kind] = {
+      lines, stations, transferLinks, transferSignature, groups,
+      lineState: lines.map(line => ({ line, points:line.points, modes:line.segmentModes, levels:line.segmentLevels, elevation:line.elevation, curved:line.curved })),
+      stationState: stations.map(station => ({ station, x:station.x, y:station.y, level:station.level, lineId:station.lineId, segmentIndex:station.segmentIndex, lineIds:station.lineIds }))
+    };
+    return groups;
+  }
+  function stationRowsByLine(kind) {
+    const rowsByLine = new Map();
+    const append = (lineId, station) => {
+      if (!rowsByLine.has(lineId)) rowsByLine.set(lineId, []);
+      rowsByLine.get(lineId).push({station, lineId});
+    };
+    for (const group of stationGroups(kind)) {
+      if (!group.byLine.size) append('', group.members[0]);
+      for (const [lineId, station] of group.byLine) append(lineId, station);
+    }
+    return rowsByLine;
+  }
+  function stationNumberForLine(station,lineId){const hasLineNumbers=station.lineNumbers&&Object.prototype.hasOwnProperty.call(station.lineNumbers,lineId),number=!lineId?station.stationNumber:hasLineNumbers?station.lineNumbers[lineId]:!station.lineNumbers&&(!station.lineId||station.lineId===lineId)?station.stationNumber:null;return Number.isInteger(+number)&&+number>0?+number:null;}
+  function compareStationRows(a,b){const left=stationNumberForLine(a.station,a.lineId),right=stationNumberForLine(b.station,b.lineId);if(left!==null&&right!==null&&left!==right)return left-right;if(left!==null&&right===null)return-1;if(left===null&&right!==null)return 1;return String(a.station.name||'').localeCompare(String(b.station.name||''),'zh-CN')||String(a.station.id).localeCompare(String(b.station.id));}
+  function assignStationNumber(station, lineId, number) {
+    if (lineId) {
+      station.lineNumbers ||= {};
+      station.lineNumbers[lineId] = number;
+    }
+    if (!lineId || station.lineId === lineId) station.stationNumber = number;
+  }
+
+  function numberStationRows(rows, lineId) {
+    rows.sort(compareStationRows);
+    rows.forEach(({station}, index) => assignStationNumber(station, lineId, index + 1));
+  }
+  function renderStationLayerList(kind,selector){
+    const list=$(selector);if(!list)return;list.querySelectorAll('details.station-line-group').forEach(details=>{const key=details.dataset.lineId||'__unassigned__';if(details.open)stationListOpen[kind].add(key);else stationListOpen[kind].delete(key);});list.replaceChildren();
+    const lines = kind === 'stations' ? data.metros : data.railways;
+    const rowsByLine = stationRowsByLine(kind);
+    const appendGroup=(title,lineId,rows)=>{
+      numberStationRows(rows, lineId);
+      const details=document.createElement('details');details.className='station-line-group';details.dataset.lineId=lineId||'__unassigned__';details.open=stationListOpen[kind].has(details.dataset.lineId);const summary=document.createElement('summary');summary.textContent=`${title} (${rows.length})`;details.append(summary);
+      if(!rows.length){const empty=document.createElement('div');empty.className='station-empty';empty.textContent='暂无站点';details.append(empty);}
+      rows.forEach(({station})=>{
+        const row=document.createElement('div');row.className='station-layer-item';row.draggable=true;row.title='拖动以调整此线路中的站点顺序';row.dataset.stationRow='true';row.dataset.stationListKind=kind;row.dataset.stationListId=station.id;row.dataset.stationListLine=lineId;
+        const number=document.createElement('span');number.className='station-number';number.textContent=String(stationNumberForLine(station,lineId)||'–');
+        const button=document.createElement('button');button.type='button';button.className='station-list-button';button.dataset.stationListKind=kind;button.dataset.stationListId=station.id;button.textContent=station.name||'未命名站';row.append(number,button);details.append(row);
+      });
+      list.append(details);
+    };
+    for (const line of lines) appendGroup(line.name || '未命名线路', line.id, rowsByLine.get(line.id) || []);
+    const unassigned = rowsByLine.get('');
+    if (unassigned) appendGroup('未归属线路', '', unassigned);
+    if (!lines.length && !unassigned) list.append(document.createTextNode('暂无线路或站点'));
+  }
   function renderLayerControls(){
     const lists={roads:$('#roadLayerList'),buses:$('#busLayerList'),metros:$('#metroLayerList'),railways:$('#railwayLayerList')},levels=$('#levelLayerList');
     Object.entries(lists).forEach(([kind,list])=>{if(!list)return;list.replaceChildren();data[kind].forEach(o=>{const label=document.createElement('label');label.className='layer-subitem';const input=document.createElement('input');input.type='checkbox';input.checked=lineVisible(kind,o);input.dataset.lineKind=kind;input.dataset.lineId=o.id;input.addEventListener('change',()=>{input.checked?hiddenLineIds[kind].delete(o.id):hiddenLineIds[kind].add(o.id);render();});label.append(input,document.createTextNode(o.name||'未命名'));list.append(label);});if(!list.childNodes.length)list.append(document.createTextNode('暂无内容'));});
     if(levels){levels.replaceChildren();const values=[...new Set([...data.roads,...data.metros,...data.railways].flatMap(o=>o.points.slice(0,-1).map((_,i)=>segmentLevel(o,i))))].sort((a,b)=>a-b);if(!values.length)levels.append(document.createTextNode('暂无分层'));values.forEach(level=>{const label=document.createElement('label');label.className='layer-subitem';const input=document.createElement('input');input.type='checkbox';input.checked=levelVisible(level);input.dataset.level=level;input.addEventListener('change',()=>{input.checked?hiddenLevels.delete(level):hiddenLevels.add(level);render();});label.append(input,document.createTextNode(level===0?'地面 0':level>0?`上跨 +${level}`:`下钻 ${level}`));levels.append(label);});}
+    renderStationLayerList('stations','#stationLayerList');renderStationLayerList('railStations','#railStationLayerList');
   }
   const searchKindNames={roads:'道路',buses:'公交',metros:'地铁',railways:'铁路',stations:'地铁站',railStations:'火车站',buildings:'建筑',areas:'区域',labels:'文字'};
   function namedObjects(){return Object.entries(searchKindNames).flatMap(([kind,label])=>data[kind].filter(o=>String(o.name||'').trim()).map(o=>({kind,label,obj:o})));}
@@ -90,6 +254,8 @@
   function render() {
     if(viewRenderTimer){clearTimeout(viewRenderTimer);viewRenderTimer=0;}
     content.replaceChildren();
+    const metroStationGroups = stationGroups('stations');
+    stationGroups('railStations');
     const bounds=currentRenderBounds(),roadSources=visible('roads')?visibleSegmentSources(getRoadNetwork(),bounds):new Map(),metroSources=visible('metros')?visibleSegmentSources(getMetroNetwork(),bounds):new Map(),railwaySources=visible('railways')?visibleSegmentSources(getRailwayNetwork(),bounds):new Map();
     ['areas','buildings'].forEach(kind=>{if(visible(kind))data[kind].forEach(o=>{if(objectInBounds(o,bounds))content.append(renderObject(kind,o));});});
     const levels=[...new Set([
@@ -106,15 +272,15 @@
     });
     if (visible('roads')) {
       const markers=el('g',{class:'crossing-markers'}); appendCrossingMarkers(markers,bounds); content.append(markers);
-      data.roads.forEach(road=>{if(lineVisible('roads',road)&&road.name&&roadSources.has(road.id)&&roadRoutingSegments(road).some(segment=>levelVisible(segment.level))){const labels=renderRoadLabels(road,bounds);if(labels.childNodes.length)content.append(labels);}});
+      if (mapTextVisible('roads')) data.roads.forEach(road=>{if(lineVisible('roads',road)&&road.textHidden!==true&&road.name&&roadSources.has(road.id)&&roadRoutingSegments(road).some(segment=>levelVisible(segment.level))){const labels=renderRoadLabels(road,bounds);if(labels.childNodes.length)content.append(labels);}});
     }
-    if(visible('buses')) data.buses.forEach(o=>{if(lineVisible('buses',o)&&objectInBounds(o,bounds)){content.append(renderObject('buses',o));if(o.name&&zoomPercent()>=20)content.append(renderTransitLabel('buses',o));}});
-    if(visible('metros')&&zoomPercent()>=20)data.metros.forEach(o=>{if(o.name&&lineVisible('metros',o)&&metroSources.has(o.id)&&roadRoutingSegments(o).some(segment=>levelVisible(segment.level)))content.append(renderTransitLabel('metros',o));});
-    if(visible('railways')&&zoomPercent()>=20)data.railways.forEach(o=>{if(o.name&&lineVisible('railways',o)&&railwaySources.has(o.id)&&roadRoutingSegments(o).some(segment=>levelVisible(segment.level)))content.append(renderTransitLabel('railways',o));});
+    if(visible('buses')) data.buses.forEach(o=>{if(lineVisible('buses',o)&&objectInBounds(o,bounds)){content.append(renderObject('buses',o));if(mapTextVisible('buses',o)&&o.name&&zoomPercent()>=20)content.append(renderTransitLabel('buses',o));}});
+    if(visible('metros')&&mapTextVisible('metros')&&zoomPercent()>=20)data.metros.forEach(o=>{if(o.textHidden!==true&&o.name&&lineVisible('metros',o)&&metroSources.has(o.id)&&roadRoutingSegments(o).some(segment=>levelVisible(segment.level)))content.append(renderTransitLabel('metros',o));});
+    if(visible('railways')&&mapTextVisible('railways')&&zoomPercent()>=20)data.railways.forEach(o=>{if(o.textHidden!==true&&o.name&&lineVisible('railways',o)&&railwaySources.has(o.id)&&roadRoutingSegments(o).some(segment=>levelVisible(segment.level)))content.append(renderTransitLabel('railways',o));});
     if(visible('stations'))content.append(renderTransferLinks(bounds));
-    ['stations','labels'].forEach(kind => { if (visible(kind)&&(kind!=='labels'||zoomPercent()>=20)) data[kind].forEach(o => {if(kind==='stations'&&Number.isFinite(o.level)&&!levelVisible(o.level))return;if(pointInBounds(o,bounds))content.append(renderObject(kind,o));}); });
-    if(visible('railStations'))data.railStations.forEach(o=>{if(Number.isFinite(o.level)&&!levelVisible(o.level))return;if(pointInBounds(o,bounds))content.append(renderObject('railStations',o));});
-    $('#roadCount').textContent = data.roads.length; $('#busCount').textContent = data.buses.length; $('#metroCount').textContent = data.metros.length; $('#railwayCount').textContent=data.railways.length;$('#stationCount').textContent = data.stations.length;$('#railStationCount').textContent=data.railStations.length; $('#buildingCount').textContent=data.buildings.length;$('#areaCount').textContent=data.areas.length;$('#labelCount').textContent = data.labels.length;
+    ['stations','labels'].forEach(kind => { if (visible(kind)&&(kind!=='labels'||(mapTextVisible('labels')&&zoomPercent()>=20))) data[kind].forEach(o => {if(kind==='stations'&&!stationHasVisibleLevel(o))return;if((kind!=='labels'||o.textHidden!==true)&&pointInBounds(o,bounds))content.append(renderObject(kind,o));}); });
+    if(visible('railStations'))data.railStations.forEach(o=>{if(!stationHasVisibleLevel(o))return;if(pointInBounds(o,bounds))content.append(renderObject('railStations',o));});
+    $('#roadCount').textContent = data.roads.length; $('#busCount').textContent = data.buses.length; $('#metroCount').textContent = data.metros.length; $('#railwayCount').textContent=data.railways.length;$('#stationCount').textContent = metroStationGroups.length;$('#railStationCount').textContent=data.railStations.length; $('#buildingCount').textContent=data.buildings.length;$('#areaCount').textContent=data.areas.length;$('#labelCount').textContent = data.labels.length;
     $('#emptyTip').style.display = Object.values(data).slice(1).some(v => v.length) ? 'none' : 'block';
     renderLayerControls();
     renderSelection();
@@ -122,10 +288,13 @@
 
   function renderSelection() {
     selectionLayer.replaceChildren();
-    if (selected) drawSelected(selected);
+    const textControl = $('#objectTextVisibility');
+    textControl.hidden = !selected || !Object.hasOwn(searchKindNames, selected.kind);
+    if (!textControl.hidden) $('#showObjectText').checked = selected.obj.textHidden !== true;
+    if (selected && (selected.kind !== 'labels' || mapTextVisible('labels', selected.obj))) drawSelected(selected);
   }
   function renderObject(kind, o) {
-    const g = el('g', { class:'map-object', 'data-kind':kind, 'data-id':o.id }),showDetail=zoomPercent()>=25;
+    const g = el('g', { class:'map-object', 'data-kind':kind, 'data-id':o.id }),showDetail=zoomPercent()>=25 && mapTextVisible(kind, o);
     if (kind === 'buses') {
       const line = el('polyline',{class:'bus-line transit-line',points:pointString(o.points),stroke:o.color,'stroke-width':o.width});
       if (o.lineStyle === 'dash') line.setAttribute('stroke-dasharray', `${o.width * 2.2} ${o.width * 1.4}`);
@@ -140,12 +309,16 @@
   function renderTransferLinks(bounds){const g=el('g',{class:'transfer-links'});(data.transferLinks||[]).forEach(link=>{const a=findObject('stations',link.a),b=findObject('stations',link.b);if(!a||!b||!pointInBounds(a,bounds)&&!pointInBounds(b,bounds))return;const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);if(!len)return;const mx=(a.x+b.x)/2,my=(a.y+b.y)/2,angle=Math.atan2(dy,dx)*180/Math.PI,group=el('g',{class:'map-object','data-kind':'transferLinks','data-id':link.id,transform:`translate(${mx} ${my}) rotate(${angle})`});group.append(el('rect',{class:'transfer-capsule',x:-len/2-14,y:-14,width:len+28,height:28,rx:14}));g.append(group);});return g;}
   function segmentPath(o,i) { const p0=o.points[i-1]||o.points[i],p1=o.points[i],p2=o.points[i+1],p3=o.points[i+2]||p2;if(segmentMode(o,i)==='curve')return `M ${p1.x} ${p1.y} C ${p1.x+(p2.x-p0.x)/6} ${p1.y+(p2.y-p0.y)/6}, ${p2.x-(p3.x-p1.x)/6} ${p2.y-(p3.y-p1.y)/6}, ${p2.x} ${p2.y}`;return `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`; }
   function renderRoadLevel(road,level,indices) { const g=el('g',{class:'map-object','data-kind':'roads','data-id':road.id}),d=indices.map(i=>segmentPath(road,i)).join(' '),roadClass=level<0?' road-tunnel':level>0?' road-bridge':'';if(level>0)g.append(el('path',{class:'bridge-casing',d,'stroke-width':road.width+8}));g.append(el('path',{class:`road-line${roadClass}`,d,stroke:road.color,'stroke-width':road.width}));return g; }
-  function renderMetroLevel(metro,level,indices) { const g=el('g',{class:'map-object','data-kind':'metros','data-id':metro.id}),d=indices.map(i=>segmentPath(metro,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':metro.width+6}));const line=el('path',{class:`metro-line transit-line${klass}`,d,stroke:metro.color,'stroke-width':metro.width});if(metro.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${metro.width*2.2} ${metro.width*1.4}`);g.append(line);return g; }
-  function renderRailwayLevel(railway,level,indices) { const g=el('g',{class:'map-object','data-kind':'railways','data-id':railway.id}),d=indices.map(i=>segmentPath(railway,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':railway.width+6}));const line=el('path',{class:`railway-line transit-line${klass}`,d,stroke:railway.color,'stroke-width':railway.width});if(railway.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${railway.width*2.2} ${railway.width*1.4}`);g.append(line);return g; }
-  function transitLabelAnchors(line){
+  function renderMetroLevel(metro,level,indices) { const g=el('g',{class:'map-object','data-kind':'metros','data-id':metro.id,'data-level':level}),d=indices.map(i=>segmentPath(metro,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':metro.width+6}));const line=el('path',{class:`metro-line transit-line${klass}`,d,stroke:metro.color,'stroke-width':metro.width});if(metro.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${metro.width*2.2} ${metro.width*1.4}`);g.append(line);return g; }
+  function renderRailwayLevel(railway,level,indices) { const g=el('g',{class:'map-object','data-kind':'railways','data-id':railway.id,'data-level':level}),d=indices.map(i=>segmentPath(railway,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':railway.width+6}));const line=el('path',{class:`railway-line transit-line${klass}`,d,stroke:railway.color,'stroke-width':railway.width});if(railway.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${railway.width*2.2} ${railway.width*1.4}`);g.append(line);return g; }
+  function transitLabelAnchors(line, kind){
     const segments=roadRoutingSegments(line).map(segment=>({...segment,length:Math.hypot(segment.b.x-segment.a.x,segment.b.y-segment.a.y)})),total=segments.reduce((sum,segment)=>sum+segment.length,0);
     if(!total)return[{point:midpoint(line.points),angle:0}];
-    const spacing=450,count=Math.min(16,Math.max(1,Math.ceil(total/spacing))),step=total/count,anchors=[];
+    const isMetro = kind === 'metros';
+    const spacing = isMetro ? 600 : 450;
+    const maxLabels = isMetro ? 12 : 16;
+    const count = Math.min(maxLabels, Math.max(1, Math.ceil(total / spacing)));
+    const step = total / count, anchors = [];
     for(let index=0;index<count;index++){
       let target=step*(index+.5),segment=segments.at(-1);
       for(const candidate of segments){if(target<=candidate.length){segment=candidate;break;}target-=candidate.length;}
@@ -155,7 +328,7 @@
     return anchors;
   }
   function renderTransitLabel(kind,o){
-    const configuredSize=+(o.labelSize||16),shape=o.labelShape||'pill',onLine=shape==='line',size=onLine?Math.min(configuredSize,14):configuredSize,anchors=onLine?transitLabelAnchors(o):[{point:midpoint(o.points),angle:0}],background=o.color,textColor=onLine?o.color:o.labelTextColor||'#ffffff',length=Array.from(o.name).length,width=Math.max(size*2.2,length*size*.72+18),height=size+12,offsetX=onLine&&!o.labelOffsetManual?0:o.labelOffsetX||0,offsetY=onLine&&!o.labelOffsetManual?0:o.labelOffsetY||0,group=el('g',{class:'map-object','data-kind':kind,'data-id':o.id});
+    const configuredSize=+(o.labelSize||16),shape=o.labelShape||'pill',onLine=shape==='line',size=onLine?Math.min(configuredSize,14):configuredSize,anchors=onLine?transitLabelAnchors(o,kind):[{point:midpoint(o.points),angle:0}],background=o.color,textColor=onLine?o.color:o.labelTextColor||'#ffffff',length=Array.from(o.name).length,width=Math.max(size*2.2,length*size*.72+18),height=size+12,offsetX=onLine&&!o.labelOffsetManual?0:o.labelOffsetX||0,offsetY=onLine&&!o.labelOffsetManual?0:o.labelOffsetY||0,group=el('g',{class:'map-object','data-kind':kind,'data-id':o.id});
     anchors.forEach(anchor=>{
       const baseX=anchor.point.x+(onLine?0:10),baseY=anchor.point.y+(onLine?0:-10),x=baseX+offsetX,y=baseY+offsetY,label=el('g',{class:'draggable-label','data-label-kind':kind,'data-label-id':o.id,'data-label-base-x':baseX,'data-label-base-y':baseY,transform:`translate(${x} ${y})`});
       if(shape==='circle')label.append(el('circle',{class:'transit-name-shape',cx:0,cy:0,r:Math.max(width,height)/2,fill:background}));
@@ -166,7 +339,15 @@
     return group;
   }
   function polygonCenter(points){return{x:points.reduce((s,p)=>s+p.x,0)/points.length,y:points.reduce((s,p)=>s+p.y,0)/points.length};}
-  function stationIsTransfer(station){if(station.transfer||(data.transferLinks||[]).some(link=>link.a===station.id||link.b===station.id))return true;const network=getMetroNetwork(),cached=stationTransferCache.get(station);if(cached?.network===network)return cached.result;let count=0;for(const metro of data.metros){const snap=snapToLine(station,metro);if(snap&&snap.distance<10)count++;if(count>1)break;}const result=count>1;stationTransferCache.set(station,{network,result});return result;}
+  function stationIsTransfer(station) {
+    return Boolean(station.transfer || station.lineIds?.length > 1 ||
+      data.transferLinks.some(link => link.a === station.id || link.b === station.id));
+  }
+  function stationHasVisibleLevel(station) {
+    const levels = Object.values(station.lineLevels || {});
+    if (!levels.length && Number.isFinite(station.level)) levels.push(station.level);
+    return !levels.length || levels.some(level => levelVisible(level));
+  }
   function shortRoadName(name){const max=zoomPercent()<25?4:zoomPercent()<50?5:8,chars=Array.from(name);return chars.length>max?`${chars.slice(0,max).join('')}…`:name;}
   function roadLabelFontSize(road){const level=road.roadClass||'primary';return level==='expressway'?16:level==='primary'?14:level==='secondary'?12:10;}
   function renderRoadLabels(road,bounds){
@@ -346,7 +527,7 @@
   function scheduleDraftPreview(clientX,clientY){pendingPreviewPosition={clientX,clientY};if(previewFrame)return;previewFrame=requestAnimationFrame(()=>{previewFrame=0;const position=pendingPreviewPosition;pendingPreviewPosition=null;if(draft&&position)previewDraft(toMap(position));});}
   const pointKey=(p,level=p.level??'')=>`${level}:${p.x.toFixed(2)},${p.y.toFixed(2)}`;
   function snapToRoad(p, preferredLevel=null, excludedRoad=null) { let best=null;const threshold=view.w/svg.getBoundingClientRect().width*20,network=getRoadNetwork(),segments=querySpatial(network,p.x-threshold,p.y-threshold,p.x+threshold,p.y+threshold,preferredLevel);segments.forEach(segment=>{if(segment.road===excludedRoad)return;const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+t*dx,y=a.y+t*dy,distance=Math.hypot(p.x-x,p.y-y);if(!best||distance<best.distance)best={road:segment.road,segment:segment.index,sourceIndex:segment.sourceIndex,level:segment.level,t,x,y,distance};});return best&&best.distance<=threshold?best:null; }
-  function snapToLine(p, line) { let best=null; const test=(a,b,segment,segmentT=0,segmentSpan=1)=>{const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const localT=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+localT*dx,y=a.y+localT*dy,distance=Math.hypot(p.x-x,p.y-y),t=segmentT+localT*segmentSpan;if(!best||distance<best.distance)best={x,y,segment,t,distance};}; for(let i=0;i<line.points.length-1;i++){if(segmentMode(line,i)==='curve'){let a=curvePoint(line.points,i,0);for(let step=1;step<=16;step++){const b=curvePoint(line.points,i,step/16);test(a,b,i,(step-1)/16,1/16);a=b;}}else test(line.points[i],line.points[i+1],i);}return best; }
+  function snapToLine(p, line, preferredLevel = null) { let best=null; const test=(a,b,segment,segmentT=0,segmentSpan=1)=>{const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const localT=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+localT*dx,y=a.y+localT*dy,distance=Math.hypot(p.x-x,p.y-y),t=segmentT+localT*segmentSpan;if(!best||distance<best.distance)best={x,y,segment,t,distance};}; for(let i=0;i<line.points.length-1;i++){if(preferredLevel!==null&&segmentLevel(line,i)!==preferredLevel)continue;if(segmentMode(line,i)==='curve'){let a=curvePoint(line.points,i,0);for(let step=1;step<=16;step++){const b=curvePoint(line.points,i,step/16);test(a,b,i,(step-1)/16,1/16);a=b;}}else test(line.points[i],line.points[i+1],i);}return best; }
   function inclusiveCrossing(a,b,c,d){const rx=b.x-a.x,ry=b.y-a.y,sx=d.x-c.x,sy=d.y-c.y,den=rx*sy-ry*sx;if(Math.abs(den)<.001)return null;const qx=c.x-a.x,qy=c.y-a.y,t=(qx*sy-qy*sx)/den,u=(qx*ry-qy*rx)/den;return t>=-.001&&t<=1.001&&u>=-.001&&u<=1.001?{x:a.x+t*rx,y:a.y+t*ry}:null;}
   function pointSegmentDistance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy,t=len2?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)):0;return Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));}
   function geometryConflict(a,b){const crossing=inclusiveCrossing(a.a,a.b,b.a,b.b);if(crossing)return crossing;const checks=[{p:a.a,d:pointSegmentDistance(a.a,b.a,b.b)},{p:a.b,d:pointSegmentDistance(a.b,b.a,b.b)},{p:b.a,d:pointSegmentDistance(b.a,a.a,a.b)},{p:b.b,d:pointSegmentDistance(b.b,a.a,a.b)}].sort((x,y)=>x.d-y.d);return checks[0].d<1.5?checks[0].p:null;}
@@ -391,8 +572,11 @@
     push(start,0);while(heap.length){const current=pop();if(current.cost!==dist.get(current.key))continue;if(current.key===end)break;const neighbors=[...(graph.edges.get(current.key)||[]),...(dynamicEdges.get(current.key)||[])];for(const edge of neighbors){const next=current.cost+edge.cost;if(next<(dist.get(edge.key)??Infinity)){dist.set(edge.key,next);prev.set(edge.key,current.key);push(edge.key,next);}}}
     if(!dist.has(end))return null;const path=[];for(let key=end;key;key=prev.get(key)){path.unshift(graph.nodes.get(key)||dynamicNodes.get(key));if(key===start)break;}return path[0]&&pointKey(path[0])===start?path:null;
   }
-  function createPointObject(kind, p, line=null) { const station=kind==='stations'||kind==='railStations';if(station&&!line){toast(kind==='stations'?'请点击既有地铁线来新增地铁站':'请点击既有铁路来新增火车站');return;} const snap=station?snapToLine(p,line):null; if(snap)p={x:snap.x,y:snap.y}; const label=station?'站点名称':'地名或路名',name=window.prompt(`请输入${label}`,kind==='railStations'?'新城火车站':station?'新城站':'中央广场'); if (name === null) return; const d=station?(kind==='railStations'?defaults.railStation:defaults.station):defaults.label; const obj={id:ids(),x:p.x,y:p.y,...d,color:station?(line.color||d.color):d.color,name:name.trim() || (station?'未命名站':'未命名'),...(snap?{level:segmentLevel(line,snap.segment),lineId:line.id,segmentIndex:snap.segment}:{})}; data[kind].push(obj); selectObject(kind,obj.id); render();recordHistory();saveLocal(false); }
-  function hit(e) { const node=e.target.closest?.('[data-kind]'); return node ? {kind:node.dataset.kind,id:node.dataset.id} : null; }
+  function nextStationNumber(kind, lineId) {
+    return (stationRowsByLine(kind).get(lineId)?.length || 0) + 1;
+  }
+  function createPointObject(kind, p, line=null, level=null) { const station=kind==='stations'||kind==='railStations';if(station&&!line){toast(kind==='stations'?'请点击既有地铁线来新增地铁站':'请点击既有铁路来新增火车站');return;} const snap=station?snapToLine(p,line,level):null; if(station&&!snap){toast('此处没有可附着的线路段');return;} if(snap)p={x:snap.x,y:snap.y}; const label=station?'站点名称':'地名或路名',name=window.prompt(`请输入${label}`,kind==='railStations'?'新城火车站':station?'新城站':'中央广场'); if (name === null) return; const d=station?(kind==='railStations'?defaults.railStation:defaults.station):defaults.label,number=station?nextStationNumber(kind,line.id):null; const obj={id:ids(),x:p.x,y:p.y,...d,color:station?(line.color||d.color):d.color,name:name.trim() || (station?'未命名站':'未命名'),...(snap?{level:segmentLevel(line,snap.segment),lineId:line.id,lineIds:[line.id],lineLevels:{[line.id]:segmentLevel(line,snap.segment)},lineNumbers:{[line.id]:number},stationNumber:number,segmentIndex:snap.segment}:{})}; data[kind].push(obj); render(); selectObject(kind,obj.id);recordHistory();saveLocal(false); }
+  function hit(e) { const node=e.target.closest?.('[data-kind]'); return node ? {kind:node.dataset.kind,id:node.dataset.id,level:node.dataset.level===undefined?null:Number(node.dataset.level)} : null; }
   svg.addEventListener('click', e => { if (suppressClick) return; const target=hit(e), p=toMap(e);
     if(boundaryEdit)return;
     if(tool==='transfer'){if(target?.kind==='stations')addTransferStation(target.id);else toast('请点击地铁站');return;}
@@ -401,10 +585,10 @@
     if(tryFinishMiddleReroute(p))return;
     if (tool === 'select') { if (target) selectObject(target.kind,target.id); else { selected=null; renderSelection(); loadInspector(null); } return; }
     if (tool === 'eraser') { if (target) { if(target.kind==='transferLinks')removeTransferLink(target.id);else{data[target.kind]=data[target.kind].filter(o=>o.id!==target.id);if(target.kind==='stations')removeTransferLinksForStation(target.id);if(['roads','metros','railways'].includes(target.kind))invalidateNetwork(target.kind);}selected=null;render();recordHistory();saveLocal(false);toast('对象已删除'); } return; }
-    if (tool === 'station') return createPointObject('stations',p,target?.kind==='metros'?findObject('metros',target.id):null); if(tool==='railStation')return createPointObject('railStations',p,target?.kind==='railways'?findObject('railways',target.id):null); if (tool === 'label') return createPointObject('labels',p);
+    if (tool === 'station') return createPointObject('stations',p,target?.kind==='metros'?findObject('metros',target.id):null,target?.level??null); if(tool==='railStation')return createPointObject('railStations',p,target?.kind==='railways'?findObject('railways',target.id):null,target?.level??null); if (tool === 'label') return createPointObject('labels',p);
     if (tool === 'bus') { const snap=snapToRoad(p,drawLevel); if (!snap) { toast(`当前附近没有层级 ${drawLevel>0?'+':''}${drawLevel} 的道路`); return; } if (!draft) { draft={points:[{x:snap.x,y:snap.y,level:snap.level}],anchor:snap}; cancelPreviewFrame();previewDraft(snap); return; } const route=routeAlongRoads(draft.anchor,snap); if (!route) { toast('两处道路未通过同层路口或匝道连通'); return; } draft.points.push(...route.slice(1)); draft.anchor=snap; cancelPreviewFrame();previewDraft(snap); return; }
-    if (tool==='metro') { const station=target?.kind==='stations'?findObject('stations',target.id):null,point=station?{x:station.x,y:station.y}:p,conflict=validateNewSegment('metro',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
-    if (tool==='railway') { const station=target?.kind==='railStations'?findObject('railStations',target.id):null,point=station?{x:station.x,y:station.y}:p,conflict=validateNewSegment('railway',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
+    if (tool==='metro') { const station=target?.kind==='stations'?findObject('stations',target.id):null,point=station?{x:station.x,y:station.y,stationId:station.id}:p,conflict=validateNewSegment('metro',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
+    if (tool==='railway') { const station=target?.kind==='railStations'?findObject('railStations',target.id):null,point=station?{x:station.x,y:station.y,stationId:station.id}:p,conflict=validateNewSegment('railway',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
     if (tool==='road') { const snap=snapToRoad(p,drawLevel,reroute?.kind==='roads'?reroute.obj:null),point=snap?{x:snap.x,y:snap.y}:p,conflict=validateNewSegment('road',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
     if(['building','area'].includes(tool)){if(!draft)draft={points:[p]};else draft.points.push(p);cancelPreviewFrame();previewDraft(p);}
   });
@@ -424,6 +608,16 @@
   bindAxisBar('#panXBar','x');bindAxisBar('#panYBar','y');
   window.addEventListener('resize',()=>requestAnimationFrame(updateAxisBars));
   if(window.ResizeObserver){const axisObserver=new ResizeObserver(()=>requestAnimationFrame(updateAxisBars));axisObserver.observe($('#panXBar'));axisObserver.observe($('#panYBar'));}
+  document.querySelectorAll('[data-sidebar-toggle]').forEach(button => {
+    const sidebar = document.getElementById(button.getAttribute('aria-controls'));
+    button.addEventListener('click', () => {
+      sidebar.hidden = !sidebar.hidden;
+      button.closest('.workspace').classList.toggle(`hide-${button.dataset.sidebarToggle}-sidebar`, sidebar.hidden);
+      button.setAttribute('aria-expanded', String(!sidebar.hidden));
+      button.title = `${sidebar.hidden ? '显示' : '隐藏'}${button.textContent.trim()}`;
+      requestAnimationFrame(updateAxisBars);
+    });
+  });
   document.querySelectorAll('[data-axis-pan]').forEach(button=>button.addEventListener('click',()=>panView(button.dataset.axisPan)));
   document.querySelectorAll('[data-pan]').forEach(button=>button.addEventListener('click',()=>button.dataset.pan==='center'?resetView():panView(button.dataset.pan)));
   document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
@@ -438,12 +632,41 @@
   $('#objectWidth').addEventListener('input',e=>$('#widthValue').value=e.target.value); $('#labelSize').addEventListener('input',e=>$('#labelSizeValue').value=e.target.value);$('#transitLabelSize').addEventListener('input',e=>$('#transitLabelSizeValue').value=e.target.value);
   $('#roadClass').addEventListener('change',e=>{const style=roadClassStyles[e.target.value];if(!style)return;$('#objectWidth').value=style.width;$('#widthValue').value=style.width;$('#objectColor').value=style.color;});
   $('#applyRoadLabelPreset').addEventListener('click',()=>{const position=$('#roadLabelPosition').value;data.roads.forEach(road=>{road.labelPosition=position;});render();recordHistory();saveLocal(false);toast(`已将 ${data.roads.length} 条道路名称设为${position==='inside'?'道路内部':position==='outside-right'?'外侧右边':'外侧左边'}`);});
-  $('#applyStyle').addEventListener('click',()=>{ if(!selected)return; const o=selected.obj;o.name=$('#objectName').value.trim();const nextColor=$('#objectColor').value;o.color=nextColor;o.width=+$('#objectWidth').value;o.lineStyle=$('#lineStyle').value;o.size=+$('#labelSize').value;if(selected.kind==='roads'){o.roadClass=$('#roadClass').value;o.labelPosition=$('#roadLabelPosition').value;}if(['buses','metros','railways'].includes(selected.kind)){o.labelShape=$('#transitLabelShape').value;o.labelColor=nextColor;o.labelTextColor=$('#transitLabelTextColor').value;o.labelSize=+$('#transitLabelSize').value;if(o.labelShape==='line'){o.labelOffsetX=0;o.labelOffsetY=0;o.labelOffsetManual=false;}}if(selected.kind==='metros')data.stations.forEach(station=>{const attached=station.lineId===o.id||(station.lineIds||[]).includes(o.id)||(snapToLine(station,o)?.distance??Infinity)<10;if(attached)station.color=nextColor;});if(selected.kind==='railways')data.railStations.forEach(station=>{if(station.lineId===o.id||(snapToLine(station,o)?.distance??Infinity)<10)station.color=nextColor;});if(selected.kind==='stations')o.transfer=$('#stationTransfer').checked;render();recordHistory();saveLocal(false);toast('样式已应用'); });
+  $('#applyStyle').addEventListener('click',()=>{ if(!selected)return; const o=selected.obj;o.name=$('#objectName').value.trim();const nextColor=$('#objectColor').value;o.color=nextColor;o.width=+$('#objectWidth').value;o.lineStyle=$('#lineStyle').value;o.size=+$('#labelSize').value;if(selected.kind==='roads'){o.roadClass=$('#roadClass').value;o.labelPosition=$('#roadLabelPosition').value;}if(['buses','metros','railways'].includes(selected.kind)){o.labelShape=$('#transitLabelShape').value;o.labelColor=nextColor;o.labelTextColor=$('#transitLabelTextColor').value;o.labelSize=+$('#transitLabelSize').value;if(o.labelShape==='line'){o.labelOffsetX=0;o.labelOffsetY=0;o.labelOffsetManual=false;}}if(selected.kind==='metros')data.stations.forEach(station=>{const attached=station.lineIds?.includes(o.id);if(attached)station.color=nextColor;});if(selected.kind==='railways')data.railStations.forEach(station=>{if(station.lineIds?.includes(o.id))station.color=nextColor;});if(selected.kind==='stations')o.transfer=$('#stationTransfer').checked;render();recordHistory();saveLocal(false);toast('样式已应用'); });
   $('#resetTransitLabelPosition').addEventListener('click',()=>{if(!selected||!['buses','metros','railways'].includes(selected.kind))return;selected.obj.labelOffsetX=0;selected.obj.labelOffsetY=0;selected.obj.labelOffsetManual=false;render();recordHistory();saveLocal(false);toast('线路名称位置已重置');});
+  ['#stationLayerList','#railStationLayerList'].forEach(selector=>{
+    const list=$(selector);let draggedRow=null;
+    list.addEventListener('click',event=>{const button=event.target.closest?.('[data-station-list-kind]');if(!button)return;const station=findObject(button.dataset.stationListKind,button.dataset.stationListId);if(!station)return;setTool('select');focusSearchObject(button.dataset.stationListKind,station);selectObject(button.dataset.stationListKind,station.id);});
+    list.addEventListener('dragstart',event=>{
+      const row=event.target.closest?.('[data-station-row]');if(!row)return;draggedRow=row;row.classList.add('station-dragging');event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',row.dataset.stationListId);
+    });
+    list.addEventListener('dragover',event=>{
+      const target=event.target.closest?.('[data-station-row]');if(!draggedRow||!target||target===draggedRow||target.closest('.station-line-group')!==draggedRow.closest('.station-line-group'))return;event.preventDefault();event.dataTransfer.dropEffect='move';list.querySelectorAll('.station-drop-before,.station-drop-after').forEach(row=>row.classList.remove('station-drop-before','station-drop-after'));target.classList.add(event.clientY<target.getBoundingClientRect().top+target.getBoundingClientRect().height/2?'station-drop-before':'station-drop-after');
+    });
+    list.addEventListener('drop',event=>{
+      const target=event.target.closest?.('[data-station-row]');if(!draggedRow||!target||target===draggedRow||target.closest('.station-line-group')!==draggedRow.closest('.station-line-group'))return;event.preventDefault();
+      const group=target.closest('.station-line-group'),lineId=group.dataset.lineId==='__unassigned__'?'':group.dataset.lineId,kind=draggedRow.dataset.stationListKind,orderedRows=[...group.querySelectorAll('[data-station-row]')],from=orderedRows.indexOf(draggedRow),to=orderedRows.indexOf(target),insertAfter=event.clientY>target.getBoundingClientRect().top+target.getBoundingClientRect().height/2;
+      orderedRows.splice(from,1);const targetAfterRemoval=orderedRows.indexOf(target);orderedRows.splice(targetAfterRemoval+(insertAfter?1:0),0,draggedRow);
+      orderedRows.forEach((row, index) => {
+        const station = findObject(kind, row.dataset.stationListId);
+        if (station) assignStationNumber(station, lineId, index + 1);
+      });
+      draggedRow=null;render();recordHistory();saveLocal(false);toast('站点顺序和编号已更新');
+    });
+    list.addEventListener('dragend',()=>{draggedRow?.classList.remove('station-dragging');list.querySelectorAll('.station-drop-before,.station-drop-after').forEach(row=>row.classList.remove('station-drop-before','station-drop-after'));draggedRow=null;});
+  });
   document.querySelectorAll('[data-transit-preset]').forEach(button=>{
     button.addEventListener('click',()=>window.applyTransitPresetFromUi(button.dataset.transitPreset));
   });
-  document.querySelectorAll('[data-layer]').forEach(i=>i.addEventListener('change',render));
+  $('#showObjectText').addEventListener('change', event => {
+    if (!selected || !Object.hasOwn(searchKindNames, selected.kind)) return;
+    if (event.target.checked) delete selected.obj.textHidden;
+    else selected.obj.textHidden = true;
+    render();
+    recordHistory();
+    saveLocal(false);
+  });
+  document.querySelectorAll('[data-layer], [data-text-kind], #showMapText').forEach(i=>i.addEventListener('change',render));
   $('#globalSearch').addEventListener('input',e=>renderSearchResults(e.target.value));
   $('#searchResults').addEventListener('click',e=>{const button=e.target.closest?.('[data-search-kind]');if(!button)return;const kind=button.dataset.searchKind,obj=findObject(kind,button.dataset.searchId);if(!obj)return;setTool('select');focusSearchObject(kind,obj);selectObject(kind,obj.id);$('#searchResults').hidden=true;$('#globalSearch').value=obj.name;});
   document.addEventListener('click',e=>{if(!e.target.closest?.('.global-search'))$('#searchResults').hidden=true;});
@@ -464,5 +687,5 @@
   $('#exportMap').addEventListener('click',()=>{saveLocal(false);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=`${data.title||'city-map'}.json`;a.click();URL.revokeObjectURL(a.href);toast('地图 JSON 已导出');});
   $('#importMap').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const v=normalizeMap(JSON.parse(await f.text()));if(!v)throw Error();data=v;resetLayerFilters();invalidateNetwork();draft=null;extension=null;reroute=null;boundaryEdit=null;transferPairPick=null;transferDraft=null;cancelPreviewFrame();preview.replaceChildren();$('#projectTitle').value=v.title;selected=null;render();recordHistory();saveLocal(false);toast('地图已导入');}catch{toast('无法读取此地图文件');}e.target.value='';});
   try { const stored=normalizeMap(JSON.parse(localStorage.getItem('fictional-city-map-v1'))); if(stored) { data=stored; $('#projectTitle').value=data.title; } } catch {}
-  initializeHistory();render();loadInspector(null);applyView();requestAnimationFrame(updateAxisBars);
+  render();initializeHistory();loadInspector(null);applyView();requestAnimationFrame(updateAxisBars);
 })();

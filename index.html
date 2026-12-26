@@ -28,6 +28,7 @@
         <button class="tool" data-tool="road" title="绘制中可切换直线与曲线，右键结束 (R)"><span>╱</span>道路</button>
         <button class="tool" data-tool="bus" title="只能吸附到道路，右键结束 (B)"><span>▰</span>公交线路</button>
         <button class="tool" data-tool="metro" title="绘制中可切换直线与曲线，右键结束 (M)"><span>━</span>地铁线路</button>
+        <button class="tool" data-tool="railway" title="绘制中可切换直线与曲线及层级，右键结束 (F)"><span>╪</span>铁路</button>
         <div id="drawModeControl" class="draw-mode" hidden>
           <span>下一段</span>
           <div><button class="active" data-draw-mode="line">直线</button><button data-draw-mode="curve">曲线</button></div>
@@ -36,7 +37,8 @@
           <span id="levelControlTitle">下一段层级</span><output id="drawLevelValue">地面 0</output>
           <div><button id="levelDown" title="降低一层（↓）">↓</button><button id="levelUp" title="升高一层（↑）">↑</button></div>
         </div>
-        <button class="tool" data-tool="station" title="单击放置站点 (S)"><span>◉</span>站点</button>
+        <button class="tool" data-tool="station" title="点击既有地铁添加地铁站 (S)"><span>◉</span>地铁站</button>
+        <button class="tool" data-tool="railStation" title="点击既有铁路添加火车站 (H)"><span>◎</span>火车站</button>
         <button class="tool" data-tool="transfer" title="依次点击站点，右键完成换乘连接"><span>⇄</span>换乘站</button>
         <button class="tool" data-tool="building" title="逐点绘制建筑轮廓，右键结束 (G)"><span>▣</span>建筑</button>
         <button class="tool" data-tool="area" title="逐点绘制自定义区域，右键结束 (A)"><span>▧</span>区域</button>
@@ -87,17 +89,21 @@
           <div class="control"><label for="objectColor">颜色</label><input id="objectColor" type="color" value="#326c8a" /></div>
           <div class="control" id="widthControl"><label for="objectWidth">线宽 <output id="widthValue">10</output></label><input id="objectWidth" type="range" min="3" max="30" value="10" /></div>
           <div class="control" id="roadClassControl"><label for="roadClass">道路等级</label><select id="roadClass"><option value="expressway">高速公路</option><option value="primary">一级道路</option><option value="secondary">二级道路</option><option value="local">小路</option></select></div>
+          <div class="control" id="roadLabelPositionControl"><label for="roadLabelPosition">道路名称位置</label><select id="roadLabelPosition"><option value="inside">道路内部</option><option value="outside-left">道路外侧（左）</option><option value="outside-right">道路外侧（右）</option></select><button id="applyRoadLabelPreset" class="quiet full-width">应用到所有道路</button></div>
           <div class="control" id="lineStyleControl"><label for="lineStyle">线路样式</label><select id="lineStyle"><option value="solid">实线</option><option value="dash">虚线</option></select></div>
           <div id="transitLabelControl" class="control transit-label-control" hidden>
             <label for="transitLabelShape">线路名称牌</label>
-            <select id="transitLabelShape"><option value="pill">胶囊</option><option value="rect">方牌</option><option value="circle">圆牌</option><option value="plain">纯文字</option></select>
+            <select id="transitLabelShape"><option value="pill">胶囊</option><option value="rect">方牌</option><option value="circle">圆牌</option><option value="plain">纯文字</option><option value="line">沿线路文字</option></select>
             <label for="transitLabelColor">背景颜色</label><input id="transitLabelColor" type="color" value="#2d8a57" />
             <label for="transitLabelTextColor">文字颜色</label><input id="transitLabelTextColor" type="color" value="#ffffff" />
             <label for="transitLabelSize">字号 <output id="transitLabelSizeValue">16</output></label><input id="transitLabelSize" type="range" min="11" max="32" value="16" />
+            <label class="transit-preset-heading">一键预设（应用到当前类型全部线路）</label>
+            <div class="transit-presets"><button type="button" data-transit-preset="standard">标准胶囊</button><button type="button" data-transit-preset="dashed">方牌</button><button type="button" data-transit-preset="onLine">沿线文字</button></div>
+            <small id="transitPresetStatus" class="transit-preset-status" aria-live="polite"></small>
             <button id="resetTransitLabelPosition" class="quiet full-width">重置名称位置</button>
           </div>
           <div class="control" id="labelSizeControl"><label for="labelSize">字号 <output id="labelSizeValue">22</output></label><input id="labelSize" type="range" min="12" max="42" value="22" /></div>
-          <div class="control" id="stationTransferControl" hidden><label>地铁站属性</label><label class="inline-check"><input id="stationTransfer" type="checkbox" /> 换乘站</label></div>
+          <div class="control" id="stationTransferControl" hidden><label id="stationTypeLabel">地铁站属性</label><label class="inline-check"><input id="stationTransfer" type="checkbox" /> 换乘站</label></div>
           <button id="applyStyle" class="full">应用到已选对象</button>
           <div id="extensionControl" class="control extension-control" hidden>
             <label>延长线路</label>
@@ -127,7 +133,9 @@
           <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="roads" checked />道路 <span id="roadCount">0</span></label><details class="layer-details" open><summary>展开道路</summary><div id="roadLayerList" class="layer-sublist"></div></details></div>
           <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="buses" checked />公交线路 <span id="busCount">0</span></label><details class="layer-details"><summary>展开公交线路</summary><div id="busLayerList" class="layer-sublist"></div></details></div>
           <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="metros" checked />地铁线路 <span id="metroCount">0</span></label><details class="layer-details"><summary>展开地铁线路</summary><div id="metroLayerList" class="layer-sublist"></div></details></div>
-          <label class="layer"><input type="checkbox" data-layer="stations" checked />站点 <span id="stationCount">0</span></label>
+          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="railways" checked />铁路 <span id="railwayCount">0</span></label><details class="layer-details"><summary>展开铁路</summary><div id="railwayLayerList" class="layer-sublist"></div></details></div>
+          <label class="layer"><input type="checkbox" data-layer="stations" checked />地铁站 <span id="stationCount">0</span></label>
+          <label class="layer"><input type="checkbox" data-layer="railStations" checked />火车站 <span id="railStationCount">0</span></label>
           <label class="layer"><input type="checkbox" data-layer="buildings" checked />建筑 <span id="buildingCount">0</span></label>
           <label class="layer"><input type="checkbox" data-layer="areas" checked />区域 <span id="areaCount">0</span></label>
           <label class="layer"><input type="checkbox" data-layer="labels" checked />文字 <span id="labelCount">0</span></label>
@@ -135,20 +143,20 @@
         </section>
         <section class="help">
           <p class="panel-title">使用说明</p>
-          <p>道路与地铁：逐点绘制时可随时切换“下一段”的直线或曲线，右键结束。</p>
+          <p>道路、地铁与铁路：逐点绘制时可随时切换“下一段”的直线或曲线，并用 ↑↓ 调整层级，右键结束。</p>
           <p>道路绘制中用 ↑↓ 改变下一段层级；同层交叉形成路口，相邻道路段改变层级形成匝道。</p>
           <p>公交选路时也可用 ↑↓ 指定交叉位置要吸附的道路层级。</p>
           <p>建筑与区域：逐点绘制边界，右键闭合并输入名称。</p>
           <p>路口：平交时两路保持同层；需要立交时，把其中一条设置为桥梁或隧道。</p>
           <p>站点和文字：单击画布后输入名称。道路名称也可直接填写在线段名称中。</p>
           <p>视图：右侧方向键、底部水平条和右侧垂直条都可以移动地图，缩放最低支持 5%。</p>
-          <p>图层：展开线路或层级列表，可单独查看某条线路或某个道路/地铁层级；选中站点后可标记为换乘站。</p>
+          <p>图层：展开线路或层级列表，可单独查看道路、公交、地铁、铁路线路或各自层级；地铁站与火车站分别管理。</p>
           <p>换乘：选择左侧“换乘站”工具，依次点击两座或多座地铁站，右键提交连接。</p>
           <p>搜索：使用顶部搜索栏查找所有已命名对象，点击结果会自动定位。</p>
         </section>
       </aside>
     </main>
     <div id="toast" class="toast" role="status"></div>
-    <script src="app.js"></script>
+    <script src="app.js?v=transit-presets-20261224-5"></script>
   </body>
 </html>

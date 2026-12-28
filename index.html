@@ -4,13 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>架空城市交通绘图台</title>
-    <link rel="stylesheet" href="styles.css?v=sidebar-visibility" />
+    <link rel="stylesheet" href="styles.css?v=building-resize-controls" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand"><span class="brand-mark">▦</span><span>架空城市交通绘图台</span></div>
       <div class="project-name"><label for="projectTitle">城市名称</label><input id="projectTitle" value="新曙光市" /></div>
-      <div class="global-search"><input id="globalSearch" type="search" placeholder="搜索道路、站点、建筑、区域或文字" aria-label="搜索已命名内容" autocomplete="off" /><div id="searchResults" class="search-results" hidden></div></div>
+      <div class="global-search"><input id="globalSearch" type="search" placeholder="搜索道路、站点、建筑、地形等" aria-label="搜索已命名内容" autocomplete="off" /><div id="searchResults" class="search-results" hidden></div></div>
       <div class="file-actions">
         <button id="undoAction" class="quiet history-action" title="撤销 (Ctrl+Z)" aria-label="撤销" disabled>↶</button>
         <button id="redoAction" class="quiet history-action" title="重做 (Ctrl+Y)" aria-label="重做" disabled>↷</button>
@@ -24,7 +24,8 @@
     <main class="workspace">
       <aside id="drawingSidebar" class="toolbar" aria-label="绘图工具">
         <p class="tool-heading">绘制</p>
-        <button class="tool active" data-tool="select" title="选择 / 拖动画布 (V)"><span>⌖</span>选择</button>
+        <button class="tool active" data-tool="select" title="单击对象进行选择与编辑 (V)"><span>⌖</span>选择</button>
+        <button class="tool" data-tool="pan" title="拖动地图任意位置来平移画布 (P)"><span>✣</span>拖动画布</button>
         <button class="tool" data-tool="road" title="绘制中可切换直线与曲线，右键结束 (R)"><span>╱</span>道路</button>
         <button class="tool" data-tool="bus" title="只能吸附到道路，右键结束 (B)"><span>▰</span>公交线路</button>
         <button class="tool" data-tool="metro" title="绘制中可切换直线与曲线，右键结束 (M)"><span>━</span>地铁线路</button>
@@ -40,19 +41,22 @@
         <button class="tool" data-tool="station" title="点击既有地铁添加地铁站 (S)"><span>◉</span>地铁站</button>
         <button class="tool" data-tool="railStation" title="点击既有铁路添加火车站 (H)"><span>◎</span>火车站</button>
         <button class="tool" data-tool="transfer" title="依次点击站点，右键完成换乘连接"><span>⇄</span>换乘站</button>
-        <button class="tool" data-tool="building" title="逐点绘制建筑轮廓，右键结束 (G)"><span>▣</span>建筑</button>
+        <button class="tool" data-tool="buildingArea" title="绘制建筑区域，可选预设或自定义 (D)"><span>▦</span>建筑区域</button>
+        <button class="tool" data-tool="building" title="绘制单体建筑，可选预设或自定义 (G)"><span>▣</span>单体建筑</button>
         <button class="tool" data-tool="area" title="逐点绘制自定义区域，右键结束 (A)"><span>▧</span>区域</button>
+        <button class="tool" data-tool="water" title="按住左键涂绘，可多次落笔，右键完成"><span>≈</span>水体画笔</button>
+        <button class="tool" data-tool="terrain" title="逐点勾画边界，右键完成并生成示意等高线"><span>△</span>山地地形</button>
         <button class="tool" data-tool="label" title="单击放置地名或路名 (L)"><span>Ｔ</span>文字</button>
         <button class="tool" data-tool="eraser" title="单击删除对象 (E)"><span>⌫</span>删除</button>
-        <div class="tool-hint">右键结束绘制<br />滚轮或侧栏缩放<br />空格 + 拖动平移</div>
+        <div class="tool-hint">右键结束绘制<br />滚轮或侧栏缩放<br />选择「拖动画布」后可从地图任意位置平移</div>
       </aside>
+      <div class="sidebar-resizer" data-sidebar-resize="left" role="separator" aria-orientation="vertical" aria-label="调整绘图工具宽度" aria-controls="drawingSidebar" tabindex="0"></div>
+      <button type="button" class="sidebar-toggle" data-sidebar-toggle="left" aria-controls="drawingSidebar" aria-expanded="true" aria-label="隐藏绘图工具" title="隐藏绘图工具">◀</button>
 
       <section class="map-panel">
         <div class="map-status">
-          <button type="button" class="sidebar-toggle" data-sidebar-toggle="left" aria-controls="drawingSidebar" aria-expanded="true" title="隐藏绘图工具">绘图工具</button>
           <span id="toolStatus">选择：单击对象进行编辑，拖动空白处平移</span>
           <span class="view-summary"><span id="viewPosition">X 0 · Y 0</span><span id="zoomStatus">100%</span></span>
-          <button type="button" class="sidebar-toggle" data-sidebar-toggle="right" aria-controls="inspectorSidebar" aria-expanded="true" title="隐藏样式与图层">样式与图层</button>
         </div>
         <div id="mapViewport" class="map-viewport">
           <svg id="mapSvg" viewBox="0 0 1600 1000" xmlns="http://www.w3.org/2000/svg" aria-label="城市交通地图画布">
@@ -94,7 +98,37 @@
           <div id="objectTextVisibility" class="control" hidden>
             <label class="inline-check"><input id="showObjectText" type="checkbox" checked /> 显示此对象的文字</label>
           </div>
+          <div id="objectVisibilityControl" class="control" hidden>
+            <label class="inline-check"><input id="showObject" type="checkbox" checked /> 显示此对象</label>
+          </div>
+          <div id="objectStackControl" class="control object-stack-control" hidden>
+            <label>对象层级 <output id="objectStackPosition"></output></label>
+            <div class="stack-actions"><button id="moveStackDown" type="button" title="下移一层">↓ 下移</button><button id="moveStackUp" type="button" title="上移一层">↑ 上移</button></div>
+            <small>自然体默认 0 层，区域与建筑区域 1 层，单体建筑 2 层；上下调仅影响当前对象（−100～100）。交通线始终在这些对象上方。</small>
+          </div>
           <div class="control"><label for="objectColor">颜色</label><input id="objectColor" type="color" value="#326c8a" /></div>
+          <div id="buildingControl" class="control" hidden>
+            <label id="buildingControlTitle">建筑绘制</label>
+            <div id="buildingAreaTypeControl" hidden><label for="buildingAreaType">区域用途</label><select id="buildingAreaType"><option value="general">一般建筑区域</option><option value="park">公园区域</option><option value="school">学校区域</option><option value="factory">工厂区域</option><option value="residential">住宅区域</option><option value="commercial">商业区域</option></select></div>
+            <label for="buildingShape">形状</label>
+            <select id="buildingShape"><option value="custom">自定义轮廓</option><option value="rect">矩形</option><option value="ellipse">椭圆</option><option value="l">L 形</option><option value="t">T 形</option><option value="u">U 形</option><option value="ring">回形</option><option value="cross">十字形</option></select>
+            <div id="buildingPresetControls">
+              <div class="building-dimensions"><label for="buildingWidth">宽度<input id="buildingWidth" type="number" min="10" max="2000" step="1" value="80" /></label><label for="buildingHeight">高度<input id="buildingHeight" type="number" min="10" max="2000" step="1" value="50" /></label></div>
+            </div>
+            <label for="buildingRotation">旋转角度（−180°～180°）</label><input id="buildingRotation" type="number" min="-180" max="180" step="1" value="0" />
+            <small>选中后可直接拖动顶点，或拖动上方的圆形手柄旋转。</small>
+            <small id="buildingDrawHint">自定义：逐点绘制，右键完成。</small>
+          </div>
+          <div id="waterControl" class="control" hidden>
+            <label for="waterWidth">水体笔宽 <output id="waterWidthValue">44</output></label>
+            <input id="waterWidth" type="range" min="6" max="300" value="44" />
+            <small>可多次涂绘同一片水体，右键完成。笔宽以地图单位计。</small>
+          </div>
+          <div id="terrainControl" class="control" hidden>
+            <label for="terrainType">地形类型</label>
+            <select id="terrainType"><option value="mountain">山体</option><option value="plateau">高原</option><option value="basin">盆地</option></select>
+            <small>根据边界生成示意等高线，不代表真实海拔。</small>
+          </div>
           <div class="control" id="widthControl"><label for="objectWidth">线宽 <output id="widthValue">10</output></label><input id="objectWidth" type="range" min="3" max="30" value="10" /></div>
           <div class="control" id="roadClassControl"><label for="roadClass">道路等级</label><select id="roadClass"><option value="expressway">高速公路</option><option value="primary">一级道路</option><option value="secondary">二级道路</option><option value="local">小路</option></select></div>
           <div class="control" id="roadLabelPositionControl"><label for="roadLabelPosition">道路名称位置</label><select id="roadLabelPosition"><option value="inside">道路内部</option><option value="outside-left">道路外侧（左）</option><option value="outside-right">道路外侧（右）</option></select><button id="applyRoadLabelPreset" class="quiet full-width">应用到所有道路</button></div>
@@ -138,18 +172,18 @@
         </section>
         <section class="layers">
           <p class="panel-title">图层</p>
-          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="roads" checked />道路 <span id="roadCount">0</span></label><details class="layer-details" open><summary>展开道路</summary><div id="roadLayerList" class="layer-sublist"></div></details></div>
-          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="buses" checked />公交线路 <span id="busCount">0</span></label><details class="layer-details"><summary>展开公交线路</summary><div id="busLayerList" class="layer-sublist"></div></details></div>
-          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="metros" checked />地铁线路 <span id="metroCount">0</span></label><details class="layer-details"><summary>展开地铁线路</summary><div id="metroLayerList" class="layer-sublist"></div></details></div>
-          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="railways" checked />铁路 <span id="railwayCount">0</span></label><details class="layer-details"><summary>展开铁路</summary><div id="railwayLayerList" class="layer-sublist"></div></details></div>
-          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="stations" checked />地铁站 <span id="stationCount">0</span></label><details class="layer-details"><summary>按地铁线路展开</summary><div id="stationLayerList" class="layer-sublist station-layer-list"></div></details></div>
-          <div class="layer-group"><label class="layer"><input type="checkbox" data-layer="railStations" checked />火车站 <span id="railStationCount">0</span></label><details class="layer-details"><summary>按铁路线路展开</summary><div id="railStationLayerList" class="layer-sublist station-layer-list"></div></details></div>
-          <label class="layer"><input type="checkbox" data-layer="buildings" checked />建筑 <span id="buildingCount">0</span></label>
-          <label class="layer"><input type="checkbox" data-layer="areas" checked />区域 <span id="areaCount">0</span></label>
-          <div class="layer-group">
-            <label class="layer"><input type="checkbox" id="showMapText" checked />地图文字</label>
-            <details class="layer-details">
-              <summary>按类别显示文字</summary>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="roads" checked />道路 <span id="roadCount">0</span></summary><div id="roadLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="buses" checked />公交线路 <span id="busCount">0</span></summary><div id="busLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="metros" checked />地铁线路 <span id="metroCount">0</span></summary><div id="metroLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="railways" checked />铁路 <span id="railwayCount">0</span></summary><div id="railwayLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="stations" checked />地铁站 <span id="stationCount">0</span></summary><div id="stationLayerList" class="layer-sublist station-layer-list"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="railStations" checked />火车站 <span id="railStationCount">0</span></summary><div id="railStationLayerList" class="layer-sublist station-layer-list"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="buildingAreas" checked />建筑区域 <span id="buildingAreaCount">0</span></summary><div id="buildingAreaLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="buildings" checked />单体建筑 <span id="buildingCount">0</span></summary><div id="buildingLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="areas" checked />区域 <span id="areaCount">0</span></summary><div id="areaLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="waters" checked />水体 <span id="waterCount">0</span></summary><div id="waterLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="terrains" checked />山地地形 <span id="terrainCount">0</span></summary><div id="terrainLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" id="showMapText" checked />地图文字</summary>
               <div class="layer-sublist">
                 <label class="layer-subitem"><input type="checkbox" data-text-kind="roads" checked />道路名称</label>
                 <label class="layer-subitem"><input type="checkbox" data-text-kind="buses" checked />公交线路名称</label>
@@ -157,20 +191,22 @@
                 <label class="layer-subitem"><input type="checkbox" data-text-kind="railways" checked />铁路名称</label>
                 <label class="layer-subitem"><input type="checkbox" data-text-kind="stations" checked />地铁站名称</label>
                 <label class="layer-subitem"><input type="checkbox" data-text-kind="railStations" checked />火车站名称</label>
-                <label class="layer-subitem"><input type="checkbox" data-text-kind="buildings" checked />建筑名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="buildingAreas" checked />建筑区域名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="buildings" checked />单体建筑名称</label>
                 <label class="layer-subitem"><input type="checkbox" data-text-kind="areas" checked />区域名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="waters" checked />水体名称</label>
+                <label class="layer-subitem"><input type="checkbox" data-text-kind="terrains" checked />山地地形名称</label>
                 <label class="layer-subitem"><input type="checkbox" data-text-kind="labels" data-layer="labels" checked />独立文字 <span id="labelCount">0</span></label>
               </div>
-            </details>
-          </div>
-          <details class="layer-details"><summary>层级展开</summary><div id="levelLayerList" class="layer-sublist"></div></details>
+          </details>
+          <details class="layer-details"><summary class="layer">道路与线路层级</summary><div id="levelLayerList" class="layer-sublist"></div></details>
         </section>
         <section class="help">
           <p class="panel-title">使用说明</p>
           <p>道路、地铁与铁路：逐点绘制时可随时切换“下一段”的直线或曲线，并用 ↑↓ 调整层级，右键结束。</p>
           <p>道路绘制中用 ↑↓ 改变下一段层级；同层交叉形成路口，相邻道路段改变层级形成匝道。</p>
           <p>公交选路时也可用 ↑↓ 指定交叉位置要吸附的道路层级。</p>
-          <p>建筑与区域：逐点绘制边界，右键闭合并输入名称。</p>
+          <p>建筑区域与单体建筑：自定义轮廓逐点绘制、右键完成；预设形状设置尺寸和旋转后单击放置。区域工具仍用于通用区域。</p>
           <p>路口：平交时两路保持同层；需要立交时，把其中一条设置为桥梁或隧道。</p>
           <p>站点和文字：单击画布后输入名称。道路名称也可直接填写在线段名称中。</p>
           <p>视图：右侧方向键、底部水平条和右侧垂直条都可以移动地图，缩放最低支持 5%。</p>
@@ -179,8 +215,10 @@
           <p>搜索：使用顶部搜索栏查找所有已命名对象，点击结果会自动定位。</p>
         </section>
       </aside>
+      <div class="sidebar-resizer" data-sidebar-resize="right" role="separator" aria-orientation="vertical" aria-label="调整样式与图层宽度" aria-controls="inspectorSidebar" tabindex="0"></div>
+      <button type="button" class="sidebar-toggle" data-sidebar-toggle="right" aria-controls="inspectorSidebar" aria-expanded="true" aria-label="隐藏样式与图层" title="隐藏样式与图层">▶</button>
     </main>
     <div id="toast" class="toast" role="status"></div>
-    <script src="app.js?v=sidebar-visibility"></script>
+    <script src="app.js?v=building-resize-controls"></script>
   </body>
 </html>

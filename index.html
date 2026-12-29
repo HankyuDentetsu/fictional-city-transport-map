@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>架空城市交通绘图台</title>
-    <link rel="stylesheet" href="styles.css?v=building-resize-controls" />
+    <link rel="stylesheet" href="styles.css?v=route-and-style-previews" />
   </head>
   <body>
     <header class="topbar">
@@ -27,9 +27,27 @@
         <button class="tool active" data-tool="select" title="单击对象进行选择与编辑 (V)"><span>⌖</span>选择</button>
         <button class="tool" data-tool="pan" title="拖动地图任意位置来平移画布 (P)"><span>✣</span>拖动画布</button>
         <button class="tool" data-tool="road" title="绘制中可切换直线与曲线，右键结束 (R)"><span>╱</span>道路</button>
+        <div id="roadDrawTypeControl" class="draw-mode road-draw-type" hidden>
+          <label for="roadDrawType">道路绘制模式</label>
+          <select id="roadDrawType"><option value="normal">普通道路</option><option value="expressway">快速路区间</option></select>
+          <small id="expresswayDrawStatus">在相连的同等级道路上依次点击起点和终点；小路不可用。</small>
+        </div>
         <button class="tool" data-tool="bus" title="只能吸附到道路，右键结束 (B)"><span>▰</span>公交线路</button>
         <button class="tool" data-tool="metro" title="绘制中可切换直线与曲线，右键结束 (M)"><span>━</span>地铁线路</button>
         <button class="tool" data-tool="railway" title="绘制中可切换直线与曲线及层级，右键结束 (F)"><span>╪</span>铁路</button>
+        <button class="tool" data-tool="interchange" title="点击不同层级道路交叉点添加立交"><span>⤢</span>立交桥</button>
+        <button class="tool" data-tool="roundabout" title="点击至少三条同层道路交汇的路口添加环岛"><span>↻</span>环岛</button>
+        <div id="roundaboutControl" class="draw-mode roundabout-control" hidden>
+          <label for="roundaboutPreset">环岛预设</label>
+          <select id="roundaboutPreset">
+            <option value="primary">一级道路</option>
+            <option value="secondary" selected>二级道路</option>
+            <option value="local">小路</option>
+          </select>
+          <small id="roundaboutStatus">点击同层多向路口预览</small>
+          <button id="confirmRoundabout" class="full" type="button">添加环岛</button>
+          <button id="cancelRoundabout" class="quiet" type="button">取消</button>
+        </div>
         <div id="drawModeControl" class="draw-mode" hidden>
           <span>下一段</span>
           <div><button class="active" data-draw-mode="line">直线</button><button data-draw-mode="curve">曲线</button></div>
@@ -48,6 +66,7 @@
         <button class="tool" data-tool="terrain" title="逐点勾画边界，右键完成并生成示意等高线"><span>△</span>山地地形</button>
         <button class="tool" data-tool="label" title="单击放置地名或路名 (L)"><span>Ｔ</span>文字</button>
         <button class="tool" data-tool="eraser" title="单击删除对象 (E)"><span>⌫</span>删除</button>
+        <button class="tool" data-tool="style" aria-controls="cityStylePanel"><span aria-hidden="true">◈</span>地图风格</button>
         <div class="tool-hint">右键结束绘制<br />滚轮或侧栏缩放<br />选择「拖动画布」后可从地图任意位置平移</div>
       </aside>
       <div class="sidebar-resizer" data-sidebar-resize="left" role="separator" aria-orientation="vertical" aria-label="调整绘图工具宽度" aria-controls="drawingSidebar" tabindex="0"></div>
@@ -85,6 +104,13 @@
             <button id="fitMap" class="view-text" title="适配全部地图内容">适配</button>
             <button id="resetView" class="view-text" title="恢复初始视图">100%</button>
           </nav>
+          <section id="interchangeControl" class="interchange-floating-panel" aria-labelledby="interchangeTitle" hidden>
+            <h2 id="interchangeTitle">选择立交方向</h2>
+            <p class="interchange-panel-hint">选择 3～8 个方向，且至少跨两个道路层级。</p>
+            <output id="interchangeSelectionCount">已选 0 向</output>
+            <div id="interchangeArmList" class="interchange-arm-list" role="group" aria-labelledby="interchangeTitle"></div>
+            <div class="interchange-picker-actions"><button id="cancelInterchange" type="button" class="quiet">取消</button><button id="confirmInterchange" type="button" disabled>添加立交</button></div>
+          </section>
           <div id="emptyTip" class="empty-tip">选择左侧工具，开始构建你的城市</div>
           <div class="axis-control axis-x" aria-label="水平移动地图"><button type="button" data-axis-pan="left" title="向左移动">◀</button><div id="panXBar" class="map-axis-scrollbar" data-axis="x" role="slider" aria-label="水平移动地图" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="500" tabindex="0"><div class="map-axis-thumb"></div></div><button type="button" data-axis-pan="right" title="向右移动">▶</button></div>
           <div class="axis-control axis-y" aria-label="垂直移动地图"><button type="button" data-axis-pan="up" title="向上移动">▲</button><div id="panYBar" class="map-axis-scrollbar" data-axis="y" role="slider" aria-label="垂直移动地图" aria-valuemin="0" aria-valuemax="1000" aria-valuenow="500" tabindex="0"><div class="map-axis-thumb"></div></div><button type="button" data-axis-pan="down" title="向下移动">▼</button></div>
@@ -92,6 +118,11 @@
       </section>
 
       <aside id="inspectorSidebar" class="inspector" aria-label="样式与图层">
+        <div id="cityStylePanel" hidden>
+          <h2 class="panel-title">地图风格</h2>
+          <div id="cityStyle" class="city-style-options" role="group" aria-label="选择地图风格"></div>
+          <small id="cityStyleHint" aria-live="polite"></small>
+        </div>
         <section>
           <p class="panel-title">样式</p>
           <div class="control"><label for="objectName">名称</label><input id="objectName" placeholder="未命名" /></div>
@@ -100,6 +131,10 @@
           </div>
           <div id="objectVisibilityControl" class="control" hidden>
             <label class="inline-check"><input id="showObject" type="checkbox" checked /> 显示此对象</label>
+          </div>
+          <div id="roundaboutSizeControl" class="control" hidden>
+            <label for="roundaboutSize">环岛大小</label>
+            <select id="roundaboutSize"><option value="primary">一级道路</option><option value="secondary">二级道路</option><option value="local">小路</option></select>
           </div>
           <div id="objectStackControl" class="control object-stack-control" hidden>
             <label>对象层级 <output id="objectStackPosition"></output></label>
@@ -173,6 +208,8 @@
         <section class="layers">
           <p class="panel-title">图层</p>
           <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="roads" checked />道路 <span id="roadCount">0</span></summary><div id="roadLayerList" class="layer-sublist"></div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="interchanges" checked />立交桥 <span id="interchangeCount">0</span></summary><div class="layer-sublist">道路交叉点处的跨层连接</div></details>
+          <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="roundabouts" checked />环岛 <span id="roundaboutCount">0</span></summary><div id="roundaboutLayerList" class="layer-sublist"></div></details>
           <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="buses" checked />公交线路 <span id="busCount">0</span></summary><div id="busLayerList" class="layer-sublist"></div></details>
           <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="metros" checked />地铁线路 <span id="metroCount">0</span></summary><div id="metroLayerList" class="layer-sublist"></div></details>
           <details class="layer-details"><summary class="layer"><input type="checkbox" data-layer="railways" checked />铁路 <span id="railwayCount">0</span></summary><div id="railwayLayerList" class="layer-sublist"></div></details>
@@ -207,7 +244,7 @@
           <p>道路绘制中用 ↑↓ 改变下一段层级；同层交叉形成路口，相邻道路段改变层级形成匝道。</p>
           <p>公交选路时也可用 ↑↓ 指定交叉位置要吸附的道路层级。</p>
           <p>建筑区域与单体建筑：自定义轮廓逐点绘制、右键完成；预设形状设置尺寸和旋转后单击放置。区域工具仍用于通用区域。</p>
-          <p>路口：平交时两路保持同层；需要立交时，把其中一条设置为桥梁或隧道。</p>
+          <p>路口：同层道路形成平交。使用“环岛”工具（O）在至少三条同层道路汇合处放置预设环岛；不同层道路交叉点使用“立交桥”工具勾选三至八个接入口。</p>
           <p>站点和文字：单击画布后输入名称。道路名称也可直接填写在线段名称中。</p>
           <p>视图：右侧方向键、底部水平条和右侧垂直条都可以移动地图，缩放最低支持 5%。</p>
           <p>图层：展开线路或层级列表，可单独查看道路、公交、地铁、铁路线路或各自层级；地铁站与火车站分别管理。</p>
@@ -219,6 +256,6 @@
       <button type="button" class="sidebar-toggle" data-sidebar-toggle="right" aria-controls="inspectorSidebar" aria-expanded="true" aria-label="隐藏样式与图层" title="隐藏样式与图层">▶</button>
     </main>
     <div id="toast" class="toast" role="status"></div>
-    <script src="app.js?v=building-resize-controls"></script>
+    <script src="app.js?v=route-and-style-previews"></script>
   </body>
 </html>

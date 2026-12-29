@@ -6,8 +6,73 @@
   const viewport = document.querySelector('#mapViewport');
   const $ = s => document.querySelector(s);
   const el = (name, attrs = {}) => { const n = document.createElementNS('http://www.w3.org/2000/svg', name); Object.entries(attrs).forEach(([k,v]) => n.setAttribute(k, v)); return n; };
-  const defaults = { road:{ color:'#506c79', width:16, name:'', elevation:'ground', roadClass:'primary', labelPosition:'outside-left' }, bus:{ color:'#2d8a57', width:6, name:'', lineStyle:'solid', labelColor:'#2d8a57', labelTextColor:'#ffffff', labelShape:'pill', labelSize:16 }, metro:{ color:'#d14f51', width:8, name:'', lineStyle:'solid', labelColor:'#d14f51', labelTextColor:'#ffffff', labelShape:'pill', labelSize:16 }, railway:{ color:'#8b5fa8', width:8, name:'', lineStyle:'solid', labelColor:'#8b5fa8', labelTextColor:'#ffffff', labelShape:'pill', labelSize:16 }, station:{ color:'#d14f51', name:'' }, railStation:{ color:'#8b5fa8', name:'' }, building:{ color:'#b7a58d', name:'' }, area:{ color:'#74a989', name:'' }, label:{ color:'#18394a', name:'', size:22 } };
+  const defaults = { road:{ color:'#506c79', width:16, name:'', elevation:'ground', roadClass:'primary', labelPosition:'inside' }, bus:{ color:'#2d8a57', width:6, name:'', lineStyle:'solid', labelColor:'#2d8a57', labelTextColor:'#ffffff', labelShape:'pill', labelSize:16 }, metro:{ color:'#d14f51', width:8, name:'', lineStyle:'solid', labelColor:'#d14f51', labelTextColor:'#ffffff', labelShape:'pill', labelSize:16 }, railway:{ color:'#8b5fa8', width:8, name:'', lineStyle:'solid', labelColor:'#8b5fa8', labelTextColor:'#ffffff', labelShape:'pill', labelSize:16 }, station:{ color:'#d14f51', name:'' }, railStation:{ color:'#8b5fa8', name:'' }, building:{ color:'#b7a58d', name:'' }, area:{ color:'#74a989', name:'' }, label:{ color:'#18394a', name:'', size:22 } };
   const roadClassStyles={expressway:{width:22,color:'#385d70'},primary:{width:16,color:'#506c79'},secondary:{width:11,color:'#6e7d82'},local:{width:6,color:'#899397'}};
+  const cityStylePresets={
+    standard:{label:'标准地图',canvas:'#f7fbfc',grid:'#dce5e8',roads:{expressway:'#385d70',primary:'#506c79',secondary:'#6e7d82',local:'#899397'},bus:'#2d8a57',metro:'#d14f51',railway:'#8b5fa8',building:'#b7a58d',area:'#74a989',water:'#58acc8',terrain:'#a9754b'},
+    parchment:{label:'复古纸图',canvas:'#f4ead3',grid:'#e0d1b3',roads:{expressway:'#674c35',primary:'#856b4d',secondary:'#a58a65',local:'#b8a27e'},bus:'#4e7658',metro:'#a95750',railway:'#765f82',building:'#ba9168',area:'#93935f',water:'#79a8ad',terrain:'#a57950'},
+    night:{label:'夜间地图',canvas:'#17232b',grid:'#293942',roads:{expressway:'#b6d0db',primary:'#8faab5',secondary:'#708993',local:'#586e79'},bus:'#6fce91',metro:'#ff8586',railway:'#c8a3ed',building:'#52667b',area:'#5e917d',water:'#4481ae',terrain:'#657f72'},
+    blueprint:{label:'蓝图',canvas:'#164660',grid:'#235873',roads:{expressway:'#f2d36d',primary:'#e3f1f6',secondary:'#b9d9e5',local:'#7faabd'},bus:'#ffad72',metro:'#74e0ec',railway:'#e7c3ff',building:'#5b97b4',area:'#7fbdcc',water:'#559cce',terrain:'#6897a8'}
+  };
+  let activeCityStyle='standard';
+  function applyCityStyle(styleName,save=true,renderNow=true){
+    activeCityStyle=Object.hasOwn(cityStylePresets,styleName)?styleName:'standard';
+    const theme=cityStylePresets[activeCityStyle];
+    document.documentElement.dataset.cityStyle=activeCityStyle;
+    $('#cityStyle').querySelectorAll('button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.cityStyle===activeCityStyle)));
+    Object.entries(theme.roads).forEach(([kind,color])=>{roadClassStyles[kind].color=color;});
+    defaults.road.color=theme.roads.primary;
+    defaults.bus.color=defaults.bus.labelColor=theme.bus;
+    defaults.metro.color=defaults.metro.labelColor=theme.metro;
+    defaults.railway.color=defaults.railway.labelColor=theme.railway;
+    defaults.station.color=theme.metro;defaults.railStation.color=theme.railway;
+    $('#cityStyleHint').textContent=theme.label+'：仅改变显示和交通线默认配色；切回标准地图可查看原配色。';
+    if(!selected){
+      if(tool==='road')$('#objectColor').value=roadClassStyles[$('#roadClass').value]?.color||theme.roads.primary;
+      else if(tool==='bus')$('#objectColor').value=theme.bus;
+      else if(tool==='metro')$('#objectColor').value=theme.metro;
+      else if(tool==='railway')$('#objectColor').value=theme.railway;
+    }
+    if(save)try{localStorage.setItem('fictional-city-style-v1',activeCityStyle);}catch{}
+    if(renderNow)render();
+  }
+  function themedColor(kind,obj){
+    if(activeCityStyle==='standard')return obj.color;
+    const theme=cityStylePresets[activeCityStyle];
+    const mix=(base,original=obj.color,weight=.55)=>{
+      const fallback=/^#[0-9a-f]{6}$/i.test(base)?base:'#7f9098',source=/^#[0-9a-f]{6}$/i.test(original)?original:fallback;
+      return '#'+[1,3,5].map(i=>Math.round(parseInt(fallback.slice(i,i+2),16)*weight+parseInt(source.slice(i,i+2),16)*(1-weight)).toString(16).padStart(2,'0')).join('');
+    };
+    if(kind==='roads')return mix(theme.roads[obj.roadClass]||theme.roads.primary);
+    if(kind==='labels')return activeCityStyle==='night'||activeCityStyle==='blueprint'?'#f1f5f6':obj.color;
+    if(kind==='buses')return mix(theme.bus);
+    if(kind==='metros'||kind==='stations')return mix(theme.metro);
+    if(kind==='railways'||kind==='railStations')return mix(theme.railway);
+    if(kind==='buildings')return mix(theme.building);
+    if(kind==='waters')return mix(theme.water);
+    const base=kind==='terrains'?theme.terrain:['areas','buildingAreas'].includes(kind)?theme.area:null;
+    if(!base)return obj.color;
+    // Keep land-use and terrain distinctions while shifting their palette toward the theme.
+    return mix(base);
+  }
+  function contrastText(color){
+    if(!/^#[0-9a-f]{6}$/i.test(color))return '#183143';
+    const channels=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255).map(channel=>channel<=.03928?channel/12.92:((channel+.055)/1.055)**2.4);
+    return .2126*channels[0]+.7152*channels[1]+.0722*channels[2]>.55?'#183143':'#f7fbfc';
+  }
+  function initializeCityStyleOptions(){
+    for(const [key,theme] of Object.entries(cityStylePresets)){
+      const button=document.createElement('button');button.type='button';button.dataset.cityStyle=key;
+      button.setAttribute('aria-pressed',String(key===activeCityStyle));
+      const image=el('svg',{viewBox:'0 0 120 60','aria-hidden':'true'});
+      image.append(el('rect',{width:120,height:60,fill:theme.canvas}),el('path',{d:'M0 15H120 M0 30H120 M0 45H120 M20 0V60 M40 0V60 M60 0V60 M80 0V60 M100 0V60',stroke:theme.grid}),
+        el('path',{d:'M0 42Q25 17 48 38T120 48',stroke:theme.water,'stroke-width':9,fill:'none'}),el('rect',{x:49,y:30,width:20,height:16,rx:2,fill:theme.area}),
+        el('rect',{x:86,y:10,width:20,height:12,rx:2,fill:theme.building}),el('path',{d:'M3 20H48L76 45H120 M80 0V60',stroke:theme.roads.primary,'stroke-width':5,fill:'none'}),
+        el('path',{d:'M11 55L39 9H112',stroke:theme.metro,'stroke-width':3,fill:'none'}),el('circle',{cx:39,cy:9,r:3,fill:theme.canvas,stroke:theme.metro,'stroke-width':2}));
+      const label=document.createElement('span');label.textContent=theme.label;button.append(image,label);
+      button.addEventListener('click',()=>applyCityStyle(key));$('#cityStyle').append(button);
+    }
+  }
   const terrainTypes={mountain:{color:'#a9754b',levels:4},plateau:{color:'#99824e',levels:3},basin:{color:'#729362',levels:4}};
   defaults.water={name:'',color:'#58acc8',width:44};
   defaults.terrain={name:'',color:terrainTypes.mountain.color,terrainType:'mountain'};
@@ -23,12 +88,14 @@
   const stackableKinds=['terrains','waters','areas','buildingAreas','buildings'];
   const defaultObjectLevel=kind=>kind==='buildings'?2:['areas','buildingAreas'].includes(kind)?1:0;
   const objectLevel=(kind,obj)=>Number.isSafeInteger(obj.displayLevel)?obj.displayLevel:defaultObjectLevel(kind);
-  const newMapData=()=>({title:'新曙光市',roads:[],buses:[],metros:[],railways:[],stations:[],railStations:[],transferLinks:[],buildings:[],buildingAreas:[],areas:[],waters:[],terrains:[],labels:[]});
+  const newMapData=()=>({title:'新曙光市',roads:[],buses:[],metros:[],railways:[],stations:[],railStations:[],transferLinks:[],interchanges:[],roundabouts:[],buildings:[],buildingAreas:[],areas:[],waters:[],terrains:[],labels:[]});
   let data = newMapData();
   const INITIAL_VIEW = { x:0, y:0, w:1600, h:1000 };
   const MIN_ZOOM = 5, MAX_ZOOM = 500;
   let tool = 'select', selected = null, draft = null, extension = null, reroute = null, boundaryEdit = null, transferPairPick = null, transferDraft = null, drawMode = 'line', drawLevel = 0, view = { ...INITIAL_VIEW }, panning = null, spacePanning = false, suppressClick = false;
-  let waterDraft=null, terrainClipId=0;
+  let waterDraft=null, terrainClipId=0,roadDrawType='normal',expresswayDraft=null,expresswayPreviewFrame=0,expresswayPointerPoint=null;
+  const MIN_INTERCHANGE_ARMS=3, MAX_INTERCHANGE_ARMS=8;
+  let interchangeDraft=null,roundaboutDraft=null;
   const SPATIAL_CELL_SIZE = 180;
   const MAX_ROAD_LABELS = 4;
   const sampledGeometryCache = new WeakMap();
@@ -39,6 +106,7 @@
   const stationListOpen = { stations:new Set(), railStations:new Set() };
   let roadNetworkCache = null, metroNetworkCache = null, railwayNetworkCache = null, previewFrame = 0, pendingPreviewPosition = null, panFrame = 0, pendingPanPosition = null, viewRenderTimer = 0, history = [], historyIndex = -1, labelDrag = null;
   const hiddenLineIds = { roads:new Set(), buses:new Set(), metros:new Set(), railways:new Set() }, hiddenLevels = new Set();
+  try{applyCityStyle(localStorage.getItem('fictional-city-style-v1')||'standard',false,false);}catch{applyCityStyle('standard',false,false);}
   function resetLayerFilters(){Object.values(hiddenLineIds).forEach(set=>set.clear());hiddenLevels.clear();}
   const HISTORY_LIMIT = 50;
   const ids = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2,7)}`;
@@ -339,6 +407,8 @@
         data.railways.forEach(railway=>{if(!lineVisible('railways',railway))return;const indices=[...(railwaySources.get(railway.id)||[])].filter(i=>segmentLevel(railway,i)===level);if(indices.length)content.append(renderRailwayLevel(railway,level,indices));});
       }
     });
+    if(visible('interchanges'))content.append(renderInterchanges(bounds));
+    if(visible('roundabouts'))content.append(renderRoundabouts(bounds));
     if (visible('roads')) {
       const markers=el('g',{class:'crossing-markers'}); appendCrossingMarkers(markers,bounds); content.append(markers);
       if (mapTextVisible('roads')) data.roads.forEach(road=>{if(lineVisible('roads',road)&&road.textHidden!==true&&road.name&&roadSources.has(road.id)&&roadRoutingSegments(road).some(segment=>levelVisible(segment.level))){const labels=renderRoadLabels(road,bounds);if(labels.childNodes.length)content.append(labels);}});
@@ -353,6 +423,8 @@
     $('#emptyTip').style.display = Object.values(data).slice(1).some(v => v.length) ? 'none' : 'block';
     $('#waterCount').textContent=data.waters.length;$('#terrainCount').textContent=data.terrains.length;
     $('#buildingAreaCount').textContent=data.buildingAreas.length;
+    $('#interchangeCount').textContent=data.interchanges.length;
+    $('#roundaboutCount').textContent=data.roundabouts.length;
     renderLayerControls();
     renderSelection();
   }
@@ -391,7 +463,7 @@
     return strokes.map(stroke=>`M ${stroke[0].x} ${stroke[0].y} L ${pointString(stroke.length===1?stroke:stroke.slice(1))}`).join(' ');
   }
   function waterShape(o){
-    return el('path',{class:'water-shape',d:waterPath(o.strokes),stroke:o.color,'stroke-width':o.width});
+    return el('path',{class:'water-shape',d:waterPath(o.strokes),stroke:themedColor('waters',o),'stroke-width':o.width});
   }
   function terrainTint(color,strength){
     const n=parseInt(color.slice(1),16);
@@ -410,16 +482,16 @@
       levels=terrainTypes[o.terrainType].levels,basin=o.terrainType==='basin',
       perimeter=o.points.reduce((sum,p,i)=>{const q=o.points[(i+1)%o.points.length];return sum+Math.hypot(q.x-p.x,q.y-p.y);},0),
       step=perimeter?Math.abs(terrainArea(o.points))/perimeter*1.8/(levels+1):0;
-    const shade=i=>terrainTint(o.color,basin ? .74-i*.11 : .30+i*.11);
+    const color=themedColor('terrains',o),shade=i=>terrainTint(color,basin ? .74-i*.11 : .30+i*.11);
     clip.append(el('polygon',{points}));
     bands.append(el('polygon',{points,fill:shade(levels)}));
     // Paint distance bands inward from the outline; clipping keeps them inside concave boundaries.
     for(let i=levels;i>=1;i--){
       const width=step*i*2;
-      bands.append(el('polygon',{points,fill:'none',stroke:o.color,'stroke-width':width,'stroke-linejoin':'round'}),
+      bands.append(el('polygon',{points,fill:'none',stroke:color,'stroke-width':width,'stroke-linejoin':'round'}),
         el('polygon',{points,fill:'none',stroke:shade(i-1),'stroke-width':Math.max(0,width-Math.min(2,step*.5)),'stroke-linejoin':'round'}));
     }
-    group.append(clip,bands,el('polygon',{points,fill:'none',stroke:o.color,'stroke-width':1.25}));
+    group.append(clip,bands,el('polygon',{points,fill:'none',stroke:color,'stroke-width':1.25}));
     return group;
   }
   function renderTerrainLabel(kind,o){
@@ -435,21 +507,21 @@
       g.append(kind==='waters'?waterShape(o):terrainShape(o));
       if(o.name&&showDetail)g.append(renderTerrainLabel(kind,o));
     } else if (kind === 'buses') {
-      const line = el('polyline',{class:'bus-line transit-line',points:pointString(o.points),stroke:o.color,'stroke-width':o.width});
+      const line = el('polyline',{class:'bus-line transit-line',points:pointString(o.points),stroke:themedColor(kind,o),'stroke-width':o.width});
       if (o.lineStyle === 'dash') line.setAttribute('stroke-dasharray', `${o.width * 2.2} ${o.width * 1.4}`);
       g.append(line);
     } else if (kind === 'stations' || kind === 'railStations') {
-      const transfer=kind==='stations'&&stationIsTransfer(o),className=kind==='railStations'?'rail-station-dot':`station-dot${transfer?' transfer-station':''}`;g.append(el('circle', { class:'station-ring', cx:o.x, cy:o.y, r:8 })); g.append(el('circle', { class:className, cx:o.x, cy:o.y, r:8, stroke:transfer?'#111111':o.color }));
+      const transfer=kind==='stations'&&stationIsTransfer(o),className=kind==='railStations'?'rail-station-dot':`station-dot${transfer?' transfer-station':''}`;g.append(el('circle', { class:'station-ring', cx:o.x, cy:o.y, r:8 })); g.append(el('circle', { class:className, cx:o.x, cy:o.y, r:8, stroke:transfer?'#111111':themedColor(kind,o) }));
       if (o.name&&showDetail) { const baseX=o.x+13,baseY=o.y-12,t=el('text', { class:'object-label station-label draggable-label',x:baseX+(o.labelOffsetX||0),y:baseY+(o.labelOffsetY||0),'data-label-kind':kind,'data-label-id':o.id,'data-label-base-x':baseX,'data-label-base-y':baseY }); t.textContent=o.name; g.append(t); }
-    } else if(kind==='buildings'||kind==='buildingAreas'||kind==='areas'){g.append(el('polygon',{class:kind==='buildings'?'building-shape':kind==='buildingAreas'?'building-area-shape':'area-shape',points:pointString(o.points),fill:o.color}));if(o.name&&showDetail){const p=o.buildingPreset?.center||polygonCenter(o.points),t=el('text',{class:'polygon-label draggable-label',x:p.x+(o.labelOffsetX||0),y:p.y+(o.labelOffsetY||0),'text-anchor':'middle','data-label-kind':kind,'data-label-id':o.id,'data-label-base-x':p.x,'data-label-base-y':p.y});t.textContent=o.name;g.append(t);}}
+    } else if(kind==='buildings'||kind==='buildingAreas'||kind==='areas'){g.append(el('polygon',{class:kind==='buildings'?'building-shape':kind==='buildingAreas'?'building-area-shape':'area-shape',points:pointString(o.points),fill:themedColor(kind,o)}));if(o.name&&showDetail){const p=o.buildingPreset?.center||polygonCenter(o.points),t=el('text',{class:'polygon-label draggable-label',x:p.x+(o.labelOffsetX||0),y:p.y+(o.labelOffsetY||0),'text-anchor':'middle','data-label-kind':kind,'data-label-id':o.id,'data-label-base-x':p.x,'data-label-base-y':p.y});t.textContent=o.name;g.append(t);}}
     else { const t = el('text', { class:'object-label place-label draggable-label',x:o.x+(o.labelOffsetX||0),y:o.y+(o.labelOffsetY||0),fill:o.color,'font-size':o.size,'data-label-kind':kind,'data-label-id':o.id,'data-label-base-x':o.x,'data-label-base-y':o.y }); t.textContent=o.name; g.append(t); }
     return g;
   }
   function renderTransferLinks(bounds){const g=el('g',{class:'transfer-links'});(data.transferLinks||[]).forEach(link=>{const a=findObject('stations',link.a),b=findObject('stations',link.b);if(!a||!b||!pointInBounds(a,bounds)&&!pointInBounds(b,bounds))return;const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);if(!len)return;const mx=(a.x+b.x)/2,my=(a.y+b.y)/2,angle=Math.atan2(dy,dx)*180/Math.PI,group=el('g',{class:'map-object','data-kind':'transferLinks','data-id':link.id,transform:`translate(${mx} ${my}) rotate(${angle})`});group.append(el('rect',{class:'transfer-capsule',x:-len/2-14,y:-14,width:len+28,height:28,rx:14}));g.append(group);});return g;}
   function segmentPath(o,i) { const p0=o.points[i-1]||o.points[i],p1=o.points[i],p2=o.points[i+1],p3=o.points[i+2]||p2;if(segmentMode(o,i)==='curve')return `M ${p1.x} ${p1.y} C ${p1.x+(p2.x-p0.x)/6} ${p1.y+(p2.y-p0.y)/6}, ${p2.x-(p3.x-p1.x)/6} ${p2.y-(p3.y-p1.y)/6}, ${p2.x} ${p2.y}`;return `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`; }
-  function renderRoadLevel(road,level,indices) { const g=el('g',{class:'map-object','data-kind':'roads','data-id':road.id}),d=indices.map(i=>segmentPath(road,i)).join(' '),roadClass=level<0?' road-tunnel':level>0?' road-bridge':'';if(level>0)g.append(el('path',{class:'bridge-casing',d,'stroke-width':road.width+8}));g.append(el('path',{class:`road-line${roadClass}`,d,stroke:road.color,'stroke-width':road.width}));return g; }
-  function renderMetroLevel(metro,level,indices) { const g=el('g',{class:'map-object','data-kind':'metros','data-id':metro.id,'data-level':level}),d=indices.map(i=>segmentPath(metro,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':metro.width+6}));const line=el('path',{class:`metro-line transit-line${klass}`,d,stroke:metro.color,'stroke-width':metro.width});if(metro.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${metro.width*2.2} ${metro.width*1.4}`);g.append(line);return g; }
-  function renderRailwayLevel(railway,level,indices) { const g=el('g',{class:'map-object','data-kind':'railways','data-id':railway.id,'data-level':level}),d=indices.map(i=>segmentPath(railway,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':railway.width+6}));const line=el('path',{class:`railway-line transit-line${klass}`,d,stroke:railway.color,'stroke-width':railway.width});if(railway.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${railway.width*2.2} ${railway.width*1.4}`);g.append(line);return g; }
+  function renderRoadLevel(road,level,indices) { const g=el('g',{class:'map-object','data-kind':'roads','data-id':road.id,'data-level':level}),d=indices.map(i=>segmentPath(road,i)).join(' '),roadClass=level<0?' road-tunnel':level>0?' road-bridge':'',service=road.expresswayRole==='service'?' road-service':'';if(level>0)g.append(el('path',{class:'bridge-casing',d,'stroke-width':road.width+8}));g.append(el('path',{class:`road-line${roadClass}${service}`,d,stroke:themedColor('roads',road),'stroke-width':road.width}));return g; }
+  function renderMetroLevel(metro,level,indices) { const g=el('g',{class:'map-object','data-kind':'metros','data-id':metro.id,'data-level':level}),d=indices.map(i=>segmentPath(metro,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':metro.width+6}));const line=el('path',{class:`metro-line transit-line${klass}`,d,stroke:themedColor('metros',metro),'stroke-width':metro.width});if(metro.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${metro.width*2.2} ${metro.width*1.4}`);g.append(line);return g; }
+  function renderRailwayLevel(railway,level,indices) { const g=el('g',{class:'map-object','data-kind':'railways','data-id':railway.id,'data-level':level}),d=indices.map(i=>segmentPath(railway,i)).join(' '),klass=level<0?' metro-tunnel':'';if(level>0)g.append(el('path',{class:'metro-elevated-casing',d,'stroke-width':railway.width+6}));const line=el('path',{class:`railway-line transit-line${klass}`,d,stroke:themedColor('railways',railway),'stroke-width':railway.width});if(railway.lineStyle==='dash')line.setAttribute('stroke-dasharray',`${railway.width*2.2} ${railway.width*1.4}`);g.append(line);return g; }
   function transitLabelAnchors(line, kind){
     const segments=roadRoutingSegments(line).map(segment=>({...segment,length:Math.hypot(segment.b.x-segment.a.x,segment.b.y-segment.a.y)})),total=segments.reduce((sum,segment)=>sum+segment.length,0);
     if(!total)return[{point:midpoint(line.points),angle:0}];
@@ -467,7 +539,7 @@
     return anchors;
   }
   function renderTransitLabel(kind,o){
-    const configuredSize=+(o.labelSize||16),shape=o.labelShape||'pill',onLine=shape==='line',size=onLine?Math.min(configuredSize,14):configuredSize,anchors=onLine?transitLabelAnchors(o,kind):[{point:midpoint(o.points),angle:0}],background=o.color,textColor=onLine?o.color:o.labelTextColor||'#ffffff',length=Array.from(o.name).length,width=Math.max(size*2.2,length*size*.72+18),height=size+12,offsetX=onLine&&!o.labelOffsetManual?0:o.labelOffsetX||0,offsetY=onLine&&!o.labelOffsetManual?0:o.labelOffsetY||0,group=el('g',{class:'map-object','data-kind':kind,'data-id':o.id});
+    const configuredSize=+(o.labelSize||16),shape=o.labelShape||'pill',onLine=shape==='line',size=onLine?Math.min(configuredSize,14):configuredSize,anchors=onLine?transitLabelAnchors(o,kind):[{point:midpoint(o.points),angle:0}],background=themedColor(kind,o),textColor=onLine?background:shape==='plain'?background:contrastText(background),length=Array.from(o.name).length,width=Math.max(size*2.2,length*size*.72+18),height=size+12,offsetX=onLine&&!o.labelOffsetManual?0:o.labelOffsetX||0,offsetY=onLine&&!o.labelOffsetManual?0:o.labelOffsetY||0,group=el('g',{class:'map-object','data-kind':kind,'data-id':o.id});
     anchors.forEach(anchor=>{
       const baseX=anchor.point.x+(onLine?0:10),baseY=anchor.point.y+(onLine?0:-10),x=baseX+offsetX,y=baseY+offsetY,label=el('g',{class:'draggable-label','data-label-kind':kind,'data-label-id':o.id,'data-label-base-x':baseX,'data-label-base-y':baseY,transform:`translate(${x} ${y})`});
       if(shape==='circle')label.append(el('circle',{class:'transit-name-shape',cx:0,cy:0,r:Math.max(width,height)/2,fill:background}));
@@ -494,7 +566,7 @@
     const segments=roadRoutingSegments(road).map(segment=>({...segment,length:Math.hypot(segment.b.x-segment.a.x,segment.b.y-segment.a.y)}));
     const total=segments.reduce((sum,segment)=>sum+segment.length,0);
     if(!total)return group;
-    const zoom=zoomPercent(),limit=zoom<20?1:zoom<50?2:MAX_ROAD_LABELS,count=Math.min(limit,Math.max(1,Math.round(total/700))),step=total/count,label=shortRoadName(road.name),position=road.labelPosition||'outside-left',fontSize=roadLabelFontSize(road);
+    const zoom=zoomPercent(),limit=zoom<20?1:zoom<50?2:MAX_ROAD_LABELS,count=Math.min(limit,Math.max(1,Math.round(total/700))),step=total/count,label=shortRoadName(road.name),position=road.labelPosition||'inside',fontSize=roadLabelFontSize(road);
     for(let index=0;index<count;index++){
       const target=step*(index+.5);let passed=0,segment=segments.at(-1);
       for(const candidate of segments){if(target<=passed+candidate.length){segment=candidate;break;}passed+=candidate.length;}
@@ -559,10 +631,210 @@
     const dx=hit.segment.b.x-hit.segment.a.x,dy=hit.segment.b.y-hit.segment.a.y,len=Math.hypot(dx,dy);
     if (!len) return;
     const ux=dx/len,uy=dy/len,nx=-uy,ny=ux,offset=Math.max(road.width*1.15,13),half=road.width/2+4;
-    [-offset,offset].forEach(step=>{const x=hit.x+ux*step,y=hit.y+uy*step;layer.append(el('line',{class:`crossing-marker ${type}-marker`,x1:x-nx*half,y1:y-ny*half,x2:x+nx*half,y2:y+ny*half,stroke:road.color}));});
+    [-offset,offset].forEach(step=>{const x=hit.x+ux*step,y=hit.y+uy*step;layer.append(el('line',{class:`crossing-marker ${type}-marker`,x1:x-nx*half,y1:y-ny*half,x2:x+nx*half,y2:y+ny*half,stroke:themedColor('roads',road)}));});
   }
   function appendCrossingMarkers(layer,bounds) {
     roadCrossings().different.forEach(({a,b,hit})=>{if(!lineVisible('roads',a.road)||!lineVisible('roads',b.road)||!levelVisible(a.level)||!levelVisible(b.level)|| (bounds&&!pointInBounds(hit,bounds)))return;const upper=a.level>b.level?a:b,lower=upper===a?b:a,upperHit={...hit,segment:{a:upper.a,b:upper.b}},lowerHit={...hit,segment:{a:lower.a,b:lower.b}};if(upper.level>0)addCrossingMarker(layer,upper.road,upperHit,'bridge');if(lower.level<0)addCrossingMarker(layer,lower.road,lowerHit,'tunnel');});
+  }
+  function interchangeArmsAt(point,tolerance){
+    const arms=[];
+    for(const road of data.roads){
+      for(let sourceIndex=0;sourceIndex<road.points.length-1;sourceIndex++){
+        const sampled=roadRoutingSegments(road).filter(segment=>segment.sourceIndex===sourceIndex);
+        if(!sampled.length)continue;
+        let nearest=Infinity;
+        for(const segment of sampled)nearest=Math.min(nearest,pointSegmentDistance(point,segment.a,segment.b));
+        if(nearest>tolerance)continue;
+        const start=road.points[sourceIndex],end=road.points[sourceIndex+1],level=segmentLevel(road,sourceIndex);
+        for(const endpoint of [start,end]){
+          const dx=endpoint.x-point.x,dy=endpoint.y-point.y,length=Math.hypot(dx,dy);
+          if(length<2)continue;
+          const angle=Math.atan2(dy,dx),key=`${road.id}:${sourceIndex}:${level}:${Math.round(angle*1000)}`;
+          if(!arms.some(arm=>arm.key===key))arms.push({key,roadId:road.id,sourceIndex,level,angle});
+        }
+      }
+    }
+    return arms.sort((a,b)=>a.angle-b.angle);
+  }
+  function findInterchangeSite(point){
+    const threshold=Math.max(4,view.w/Math.max(1,svg.getBoundingClientRect().width)*24),crossings=roadCrossings().different.map(item=>item.hit),network=getRoadNetwork();
+    for(const a of network.segments)for(const b of queryNearSegment(network,a)){
+      if(b.spatialId<=a.spatialId||a.road===b.road||a.level===b.level)continue;
+      const hit=inclusiveCrossing(a.a,a.b,b.a,b.b);if(hit&&!crossings.some(existing=>Math.hypot(existing.x-hit.x,existing.y-hit.y)<.5))crossings.push(hit);
+    }
+    let nearest=null;
+    for(const crossing of crossings){const distance=Math.hypot(crossing.x-point.x,crossing.y-point.y);if(distance<=threshold&&(!nearest||distance<nearest.distance))nearest={point:crossing,distance};}
+    if(!nearest)return {error:'请点击不同层级道路的真实交叉点；同层路口不是立交点'};
+    const arms=interchangeArmsAt(nearest.point,threshold*1.35),levels=new Set(arms.map(arm=>arm.level));
+    if(levels.size<2)return {error:'交叉点没有找到可连接的不同层道路'};
+    return {point:{x:nearest.point.x,y:nearest.point.y},arms};
+  }
+  function roundaboutArmsAt(point,tolerance,network=getRoadNetwork()){
+    const nearby=querySpatial(network,point.x-tolerance,point.y-tolerance,point.x+tolerance,point.y+tolerance),sources=new Map();
+    for(const segment of nearby){
+      const key=`${segment.road.id}:${segment.sourceIndex}`,distance=pointSegmentDistance(point,segment.a,segment.b);
+      if(distance>tolerance)continue;
+      if(!sources.has(key))sources.set(key,{road:segment.road,sourceIndex:segment.sourceIndex,level:segment.level});
+    }
+    const arms=[];
+    for(const {road,sourceIndex,level} of sources.values())for(const endpoint of [road.points[sourceIndex],road.points[sourceIndex+1]]){
+      const dx=endpoint.x-point.x,dy=endpoint.y-point.y;if(Math.hypot(dx,dy)<2)continue;
+      arms.push({roadId:road.id,sourceIndex,level,angle:Math.atan2(dy,dx)});
+    }
+    return arms.sort((a,b)=>a.angle-b.angle);
+  }
+  function findRoundaboutSite(point){
+    const network=getRoadNetwork(),threshold=Math.max(4,view.w/Math.max(1,svg.getBoundingClientRect().width)*24),local=querySpatial(network,point.x-threshold,point.y-threshold,point.x+threshold,point.y+threshold),candidates=new Map();
+    const addCandidate=candidate=>{if(Math.hypot(candidate.x-point.x,candidate.y-point.y)<=threshold)candidates.set(pointKey(candidate),{x:candidate.x,y:candidate.y});};
+    for(const segment of local){
+      addCandidate(segment.a);addCandidate(segment.b);
+      for(const other of queryNearSegment(network,segment)){
+        if(other.spatialId<=segment.spatialId||other.road===segment.road)continue;
+        const hit=inclusiveCrossing(segment.a,segment.b,other.a,other.b);if(hit)addCandidate(hit);
+      }
+    }
+    let nearest=null;
+    for(const candidate of candidates.values()){
+      const distance=Math.hypot(candidate.x-point.x,candidate.y-point.y);if(nearest&&distance>=nearest.distance)continue;
+      const arms=roundaboutArmsAt(candidate,threshold*1.35,network);if(arms.length<3||new Set(arms.map(arm=>arm.level)).size!==1)continue;
+      nearest={point:candidate,arms,distance};
+    }
+    if(!nearest)return {error:'请点击至少三条同层道路相交的路口；不同层路口请使用立交桥工具'};
+    return {point:{x:nearest.point.x,y:nearest.point.y},arms:nearest.arms};
+  }
+  const roundaboutPresets={
+    primary:{label:'一级道路',roadClass:'primary',radius:8,width:6,lanes:2},
+    secondary:{label:'二级道路',roadClass:'secondary',radius:6,width:5,lanes:1},
+    local:{label:'小路',roadClass:'local',radius:4,width:3,lanes:1}
+  };
+  const roundaboutPresetAliases={compact:'primary',standard:'secondary',large:'primary'};
+  const canonicalRoundaboutPreset=preset=>roundaboutPresetAliases[preset]||preset;
+  function roundaboutVisual(item){
+    const preset=roundaboutPresets[canonicalRoundaboutPreset(item.preset)]||roundaboutPresets.secondary;
+    const roads=(item.roadIds||[]).map(id=>data.roads.find(road=>road.id===id)).filter(Boolean);
+    const sourceWidth=roads.length?Math.max(...roads.map(road=>Number(road.width)||roadClassStyles[road.roadClass]?.width||defaults.road.width)):roadClassStyles[preset.roadClass].width;
+    const width=Math.min(sourceWidth,preset.width);
+    const color=(roads[0]&&themedColor('roads',roads[0]))||roadClassStyles[preset.roadClass].color;
+    const scale=clamp(Number.isFinite(item.scale)?item.scale:1,.5,2),radius=preset.radius*scale;
+    return {preset,width:width*scale,color,radius,islandRadius:Math.max(1.5,radius-width*.6)};
+  }
+  function beginRoundaboutDraft(point){
+    const site=findRoundaboutSite(point);if(site.error){toast(site.error);return false;}
+    if(data.roundabouts.some(item=>Math.hypot(item.x-site.point.x,item.y-site.point.y)<2)){toast('该路口已经有环岛');return false;}
+    roundaboutDraft={point:site.point,arms:site.arms,preset:canonicalRoundaboutPreset($('#roundaboutPreset').value),roadIds:[...new Set(site.arms.map(arm=>arm.roadId))]};
+    renderRoundaboutDraft();$('#roundaboutControl').hidden=false;
+    $('#roundaboutStatus').textContent=`已识别 ${site.arms.length} 个同层道路方向`;
+    return true;
+  }
+  function renderRoundaboutDraft(){
+    const previewGroup=el('g',{class:'roundabout-preview'});preview.replaceChildren();
+    if(!roundaboutDraft)return;const visual=roundaboutVisual(roundaboutDraft),{x,y}=roundaboutDraft.point;
+    previewGroup.append(el('circle',{class:'roundabout-ring',cx:x,cy:y,r:visual.radius,stroke:visual.color,'stroke-width':visual.width+6}),
+      el('circle',{class:'roundabout-road',cx:x,cy:y,r:visual.radius,stroke:visual.color,'stroke-width':visual.width}),
+      el('circle',{class:'roundabout-island',cx:x,cy:y,r:visual.islandRadius}));
+    preview.append(previewGroup);
+  }
+  function finishRoundaboutDraft(){
+    if(!roundaboutDraft)return;const {point,arms,preset}=roundaboutDraft;
+    if(arms.length<3||!roundaboutPresets[preset]){toast('请选择有效的环岛路口和预设');return;}
+    const roundabout={id:ids(),x:point.x,y:point.y,preset:canonicalRoundaboutPreset(preset),level:arms[0].level,roadIds:[...new Set(arms.map(arm=>arm.roadId))]};
+    data.roundabouts.push(roundabout);cancelRoundaboutDraft();render();recordHistory();saveLocal(false);toast('环岛已建立');
+  }
+  function cancelRoundaboutDraft(){
+    roundaboutDraft=null;$('#roundaboutControl').hidden=true;preview.replaceChildren();
+    if(tool==='roundabout')$('#toolStatus').textContent='环岛：点击至少三条同层道路交叉处，选择预设样式';
+  }
+  function renderRoundabouts(bounds){
+    const layer=el('g',{class:'roundabout-layer'});
+    for(const item of data.roundabouts){if(bounds&&!pointInBounds(item,bounds)||!levelVisible(item.level))continue;
+      if(item.roadIds?.some(id=>!lineVisible('roads',{id})))continue;
+      const visual=roundaboutVisual(item);
+      const group=el('g',{class:'map-object roundabout-object','data-kind':'roundabouts','data-id':item.id,'aria-label':`${visual.preset.label}环岛`});
+      group.append(el('circle',{class:'roundabout-road-casing',cx:item.x,cy:item.y,r:visual.radius,stroke:'#f7fbfc','stroke-width':visual.width+6}));
+      group.append(el('circle',{class:'roundabout-road',cx:item.x,cy:item.y,r:visual.radius,stroke:activeCityStyle==='standard'?visual.color:themedColor('roads',data.roads.find(road=>road.id===item.roadIds?.[0])||{color:visual.color,roadClass:visual.preset.roadClass}),'stroke-width':visual.width}));
+      group.append(el('circle',{class:'roundabout-island',cx:item.x,cy:item.y,r:visual.islandRadius}));
+      if(visual.preset.lanes===2)group.append(el('circle',{class:'roundabout-lane-mark',cx:item.x,cy:item.y,r:visual.radius,stroke:'#fff','stroke-width':1.5}));
+      group.append(el('circle',{class:'roundabout-center-mark',cx:item.x,cy:item.y,r:Math.max(2,visual.islandRadius*.16),fill:activeCityStyle==='standard'?visual.color:themedColor('roads',data.roads.find(road=>road.id===item.roadIds?.[0])||{color:visual.color,roadClass:visual.preset.roadClass})}));layer.append(group);
+    }
+    return layer;
+  }
+  function beginInterchangeDraft(point){
+    const site=findInterchangeSite(point);if(site.error){toast(site.error);return false;}
+    if(data.interchanges.some(item=>Math.hypot(item.x-site.point.x,item.y-site.point.y)<2)){toast('该交叉点已经有立交桥');return false;}
+    const selected=new Set(site.arms.length<=MAX_INTERCHANGE_ARMS?site.arms.map((_,index)=>index):[]);
+    interchangeDraft={point:site.point,arms:site.arms,selected};renderInterchangePicker();renderInterchangeDraftPreview();
+    $('#toolStatus').textContent='已选交叉点：勾选要连接的具体道路方向，选 3～8 个后添加；Esc 或右键取消';
+    return true;
+  }
+  function renderInterchangePicker(){
+    const picker=$('#interchangeControl'),list=$('#interchangeArmList');list.replaceChildren();
+    picker.hidden=!interchangeDraft;if(!interchangeDraft)return;
+    interchangeDraft.arms.forEach((arm,index)=>{
+      const label=document.createElement('label');label.className='interchange-arm-option';
+      const input=document.createElement('input');input.type='checkbox';input.checked=interchangeDraft.selected.has(index);input.dataset.interchangeArmIndex=index;
+      const road=data.roads.find(item=>item.id===arm.roadId),level=arm.level===0?'地面':arm.level>0?`上跨 +${arm.level}`:`下钻 ${arm.level}`;
+      const direction=['东','东南','南','西南','西','西北','北','东北'][(Math.round(arm.angle/(Math.PI/4))+8)%8];
+      const text=document.createElement('span');text.textContent=`${direction} · ${road?.name||'未命名道路'} · ${level}`;
+      label.append(input,text);list.append(label);
+    });
+    list.scrollTop=0;updateInterchangePickerSelection();
+  }
+  function updateInterchangePickerSelection(){
+    const {arms,selected}=interchangeDraft,count=selected.size;
+    $('#interchangeSelectionCount').textContent=`已选 ${count} 向 / 共 ${arms.length} 向`;
+    $('#confirmInterchange').disabled=count<MIN_INTERCHANGE_ARMS||count>MAX_INTERCHANGE_ARMS||new Set([...selected].map(index=>arms[index].level)).size<2;
+    for(const input of $('#interchangeArmList').querySelectorAll('input'))input.disabled=count>=MAX_INTERCHANGE_ARMS&&!input.checked;
+  }
+  function renderInterchangeDraftPreview(){
+    preview.replaceChildren();if(!interchangeDraft)return;
+    const {point,arms,selected}=interchangeDraft,group=el('g',{class:'interchange-draft-preview'});
+    arms.forEach((arm,index)=>{const active=selected.has(index),end={x:point.x+Math.cos(arm.angle)*36,y:point.y+Math.sin(arm.angle)*36};group.append(el('line',{class:active?'interchange-preview-arm interchange-preview-active':'interchange-preview-arm',x1:point.x,y1:point.y,x2:end.x,y2:end.y}));});
+    group.append(el('circle',{class:'interchange-preview-hub',cx:point.x,cy:point.y,r:9}));preview.append(group);
+  }
+  function cancelInterchangeDraft(){if(!interchangeDraft)return;interchangeDraft=null;preview.replaceChildren();renderInterchangePicker();$('#toolStatus').textContent='立交桥：点击跨层交叉点，再勾选要连接的方向';}
+  function finishInterchangeDraft(){
+    if(!interchangeDraft)return;
+    const {point,arms,selected}=interchangeDraft,directionCount=selected.size;
+    if(directionCount<MIN_INTERCHANGE_ARMS||directionCount>MAX_INTERCHANGE_ARMS){toast('立交桥需要选择三至八个道路方向');return;}
+    const selectedArms=[...selected].sort((a,b)=>a-b).map(index=>arms[index]),levels=new Set(selectedArms.map(arm=>arm.level));
+    if(levels.size<2){toast('所选道路方向没有跨越不同层级');return;}
+    if(data.interchanges.some(item=>Math.hypot(item.x-point.x,item.y-point.y)<2)){toast('该交叉点已经有立交桥');cancelInterchangeDraft();return;}
+    const interchange={id:ids(),x:point.x,y:point.y,directionCount,arms:selectedArms.map(({key,...arm})=>arm)};
+    data.interchanges.push(interchange);cancelInterchangeDraft();invalidateNetwork('roads');render();recordHistory();saveLocal(false);toast(`${directionCount} 向立交已建立`);
+  }
+  function pruneInterchanges(){
+    const before=new Map(data.roads.map(road=>[road.id,road]));
+    data.roads=data.roads.filter(road=>{
+      if(road.expresswayRole==='main')return before.has(road.expresswaySourceRoadId);
+      if(road.expresswayRole!=='service')return true;
+      const main=before.get(road.expresswayFor);
+      return main&&(main.expresswayRole!=='main'||before.has(main.expresswaySourceRoadId));
+    });
+    const roadIds=new Set(data.roads.map(road=>road.id));
+    for(const road of data.roads)if(road.busRestrictedSections){
+      road.busRestrictedSections=road.busRestrictedSections.filter(section=>!section.mainId||roadIds.has(section.mainId));
+    }
+    const previous=data.interchanges.length;
+    data.interchanges=data.interchanges.filter(interchange=>interchange.arms.every(arm=>roadIds.has(arm.roadId)));
+    data.roundabouts=data.roundabouts.filter(roundabout=>roundabout.roadIds?.every(id=>roadIds.has(id)));
+    if(data.interchanges.length!==previous)invalidateNetwork('roads');
+  }
+  function renderInterchanges(bounds){
+    const layer=el('g',{class:'interchange-layer'});
+    for(const interchange of data.interchanges){
+      if(bounds&&!pointInBounds(interchange,bounds))continue;
+      const arms=interchange.arms.filter(arm=>lineVisible('roads',{id:arm.roadId})&&levelVisible(arm.level));
+      if(!visible('roads')||!arms.length)continue;
+      const group=el('g',{class:'map-object interchange-object','data-kind':'interchanges','data-id':interchange.id,'aria-label':`${interchange.directionCount} 向立交`});
+      const radius=14;
+      for(const arm of arms){
+        const x1=interchange.x+Math.cos(arm.angle)*radius,y1=interchange.y+Math.sin(arm.angle)*radius,x2=interchange.x+Math.cos(arm.angle)*34,y2=interchange.y+Math.sin(arm.angle)*34;
+        group.append(el('path',{class:'interchange-arm-casing',d:`M ${interchange.x} ${interchange.y} L ${x2} ${y2}`}),el('path',{class:'interchange-arm',d:`M ${interchange.x} ${interchange.y} L ${x2} ${y2}`}),el('circle',{class:'interchange-approach',cx:x1,cy:y1,r:4}));
+      }
+      group.append(el('circle',{class:'interchange-hub',cx:interchange.x,cy:interchange.y,r:12}));
+      const label=el('text',{class:'interchange-count',x:interchange.x,y:interchange.y+3});label.textContent=String(interchange.directionCount);group.append(label);layer.append(group);
+    }
+    return layer;
   }
   function drawSelected(item) {
     const { kind, obj } = item; let shape;
@@ -571,6 +843,8 @@
     else if (kind === 'buses') shape = el('polyline', { class:'selected-outline', points:pointString(obj.points) });
     else if (boundaryKinds.includes(kind)) shape = el('polygon', { class:'selected-outline', points:pointString(obj.points) });
     else if (kind === 'waters') shape = el('path', { class:'selected-outline water-selection', d:waterPath(obj.strokes) });
+    else if (kind === 'interchanges') shape = el('circle',{class:'selected-outline',cx:obj.x,cy:obj.y,r:21});
+    else if (kind === 'roundabouts') {const visual=roundaboutVisual(obj);shape=el('circle',{class:'selected-outline',cx:obj.x,cy:obj.y,r:visual.radius+visual.width/2+3});}
     else if (kind === 'stations' || kind === 'railStations') shape = el('circle', { class:'selected-outline', cx:obj.x, cy:obj.y, r:15 });
     else if (kind === 'transferLinks') { const a=findObject('stations',obj.a),b=findObject('stations',obj.b);if(a&&b){const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),mx=(a.x+b.x)/2,my=(a.y+b.y)/2,angle=Math.atan2(dy,dx)*180/Math.PI;shape=el('rect',{class:'selected-outline',x:-len/2-16,y:-16,width:len+32,height:32,rx:16,transform:`translate(${mx} ${my}) rotate(${angle})`});} }
     else shape = el('rect', { class:'selected-outline', x:obj.x+(obj.labelOffsetX||0)-7, y:obj.y+(obj.labelOffsetY||0)-obj.size, width:Math.max(28, obj.name.length * obj.size * .65), height:obj.size + 10 });
@@ -662,14 +936,30 @@
     const p = svg.createSVGPoint(); p.x=e.clientX; p.y=e.clientY; const q=p.matrixTransform(svg.getScreenCTM().inverse()); return { x:Math.round(q.x), y:Math.round(q.y) };
   }
   function setTool(name) {
+    cancelInterchangeDraft();
+    if(name!=='roundabout')cancelRoundaboutDraft();
+    cancelExpresswayDraft();
     finishBuildingTransform(true);
     clearWaterDraft();
     buildingPreviewPoint=null;
     tool = name; draft = null; extension = null; reroute = null; boundaryEdit = null; transferPairPick = null; transferDraft = null; cancelPreviewFrame(); preview.replaceChildren(); selected = null; renderSelection(); document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === name));
     viewport.classList.toggle('drawing', !['select','pan'].includes(name));viewport.classList.toggle('panning-mode',name==='pan');
-    $('#drawModeControl').hidden=!['road','metro','railway'].includes(name);
-    $('#levelControl').hidden=!['road','bus','metro','railway'].includes(name);$('#levelControlTitle').textContent=name==='bus'?'选路层级':'下一段层级';
-    const text = {select:'选择：单击对象查看与编辑；按住空格可临时拖动画布',pan:'拖动画布：按住鼠标左键拖动地图任意位置',road:'道路：逐段设置直曲与层级，右键结束',bus:'公交：用 ↑↓ 选择交叉处道路层级，右键结束',metro:'地铁：逐段设置直曲与层级，不能与同层道路交叉',railway:'铁路：逐段设置直曲与层级，不能与同层道路或地铁交叉',station:'地铁站：点击既有地铁线添加站点',railStation:'火车站：点击既有铁路添加站点',transfer:'换乘站：依次点击地铁站，右键完成连接',building:'单体建筑：逐点绘制轮廓，右键闭合',buildingArea:'建筑区域：绘制预设形状或自定义轮廓',area:'区域：逐点绘制边界，右键闭合',label:'文字：单击地图后输入地名或路名',eraser:'删除：单击对象或换乘胶囊'};
+    $('#drawModeControl').hidden=!['road','metro','railway'].includes(name)||name==='road'&&roadDrawType==='expressway';
+    $('#roadDrawTypeControl').hidden=name!=='road';
+    const modeAnchor=name==='road'?$('#roadDrawTypeControl'):$('[data-tool="'+name+'"]');
+    if(['road','bus','metro','railway'].includes(name))modeAnchor.after($('#drawModeControl'),$('#levelControl'));
+    $('#cityStylePanel').hidden=name!=='style';
+    if(name==='style'){
+      const toggle=$('[data-sidebar-toggle="right"]');
+      if(toggle.getAttribute('aria-expanded')==='false')toggle.click();
+      $('#inspectorSidebar').scrollTop=0;
+    }
+    $('#roundaboutControl').hidden=name!=='roundabout';
+    $('#levelControl').hidden=!['road','bus','metro','railway'].includes(name)||name==='road'&&roadDrawType==='expressway';$('#levelControlTitle').textContent=name==='bus'?'选路层级':'下一段层级';
+    const text = {select:'选择：单击对象查看与编辑；按住空格可临时拖动画布',pan:'拖动画布：按住鼠标左键拖动地图任意位置',road:roadDrawType==='expressway'?expresswayHint:'道路：逐段设置直曲与层级，右键结束',bus:'公交：用 ↑↓ 选择交叉处道路层级，右键结束',metro:'地铁：逐段设置直曲与层级，不能与同层道路交叉',railway:'铁路：逐段设置直曲与层级，不能与同层道路或地铁交叉',station:'地铁站：点击既有地铁线添加站点',railStation:'火车站：点击既有铁路添加站点',transfer:'换乘站：依次点击地铁站，右键完成连接',building:'单体建筑：逐点绘制轮廓，右键闭合',buildingArea:'建筑区域：绘制预设形状或自定义轮廓',area:'区域：逐点绘制边界，右键闭合',label:'文字：单击地图后输入地名或路名',eraser:'删除：单击对象或换乘胶囊'};
+    text.interchange='立交桥：点击跨层交叉点，再勾选 3～8 个要连接的方向';
+    text.roundabout='环岛：点击至少三条同层道路交叉处，选择预设样式';
+    text.style='地图风格：在右侧点击预览卡片即可切换';
     text.water='水体：按住左键涂绘，可多次落笔，右键完成；Esc 取消';
     text.terrain='山地：逐点勾画边界，右键完成；Esc 取消';
     $('#toolStatus').textContent=text[name]; loadInspector(null);updateBuildingHint();
@@ -684,7 +974,29 @@
   function renderTransferDraftPreview(){preview.replaceChildren();if(!transferDraft||transferDraft.length<1)return;const stations=transferDraft.map(id=>findObject('stations',id)).filter(Boolean);for(let i=0;i<stations.length-1;i++){const a=stations[i],b=stations[i+1],dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);if(!len)continue;const mx=(a.x+b.x)/2,my=(a.y+b.y)/2,angle=Math.atan2(dy,dx)*180/Math.PI,group=el('g',{transform:`translate(${mx} ${my}) rotate(${angle})`});group.append(el('rect',{class:'transfer-capsule preview-transfer-capsule',x:-len/2-14,y:-14,width:len+28,height:28,rx:14}));preview.append(group);}stations.forEach(station=>preview.append(el('circle',{class:'node',cx:station.x,cy:station.y,r:6})));}
   function removeTransferLinksForStation(id){data.transferLinks=(data.transferLinks||[]).filter(link=>link.a!==id&&link.b!==id);}
   function removeTransferLink(id){const link=(data.transferLinks||[]).find(item=>item.id===id);data.transferLinks=(data.transferLinks||[]).filter(item=>item.id!==id);if(link){[link.a,link.b].forEach(stationId=>{const station=findObject('stations',stationId);if(station&&!data.transferLinks.some(item=>item.a===stationId||item.b===stationId))station.transfer=false;});}}
-  function loadInspector(o) { const d=o || defaults[tool] || defaults.road; $('#objectName').value=d.name || ''; $('#objectColor').value=d.color || '#18394a'; $('#objectWidth').value=d.width || 10; $('#widthValue').value=d.width || 10; $('#roadClass').value=d.roadClass||'primary'; $('#roadLabelPosition').value=d.labelPosition||'outside-left';$('#roadLabelPositionControl').style.display=selected?.kind==='roads'||tool==='road'?'':'none';$('#lineStyle').value=d.lineStyle || 'solid'; $('#labelSize').value=d.size || 22; $('#labelSizeValue').value=d.size || 22; $('#widthControl').style.display = ['roads','buses','metros','railways'].includes(selected?.kind) || ['road','bus','metro','railway'].includes(tool) ? '' : 'none'; $('#roadClassControl').style.display=selected?.kind==='roads'||tool==='road'?'':'none';$('#lineStyleControl').style.display = ['buses','metros','railways'].includes(selected?.kind) || ['bus','metro','railway'].includes(tool) ? '' : 'none'; $('#labelSizeControl').style.display = selected?.kind === 'labels' || tool === 'label' ? '' : 'none'; $('#stationTransferControl').hidden=!['stations','railStations'].includes(selected?.kind);$('#stationTypeLabel').textContent=selected?.kind==='railStations'?'火车站属性':'地铁站属性';$('#stationTransfer').parentElement.hidden=selected?.kind==='railStations';if(selected?.kind==='stations')$('#stationTransfer').checked=stationIsTransfer(d);$('#extensionControl').hidden=!['roads','buses','metros','railways'].includes(selected?.kind);$('#rerouteControl').hidden=!['roads','buses','metros','railways'].includes(selected?.kind);$('#boundaryControl').hidden=!boundaryKinds.includes(selected?.kind);$('#applyStyle').disabled=!selected;loadTransitLabelControls(d);loadNaturalControls(d);if(!boundaryEdit){$('#editBoundary').textContent='拖动顶点';$('#cancelBoundary').hidden=true;} }
+  function loadInspector(o) {
+    const d=o||defaults[tool]||defaults.road;
+    $('#objectName').value=d.name||'';$('#objectColor').value=d.color||'#18394a';
+    $('#objectWidth').value=d.width||10;$('#widthValue').value=d.width||10;
+    $('#roadClass').value=d.roadClass||'primary';$('#roadLabelPosition').value=d.labelPosition||'inside';
+    $('#roadLabelPositionControl').style.display=selected?.kind==='roads'||tool==='road'?'':'none';
+    $('#lineStyle').value=d.lineStyle||'solid';$('#labelSize').value=d.size||22;$('#labelSizeValue').value=d.size||22;
+    $('#widthControl').style.display=['roads','buses','metros','railways'].includes(selected?.kind)||['road','bus','metro','railway'].includes(tool)?'':'none';
+    $('#roadClassControl').style.display=selected?.kind==='roads'||tool==='road'?'':'none';
+    $('#lineStyleControl').style.display=['buses','metros','railways'].includes(selected?.kind)||['bus','metro','railway'].includes(tool)?'':'none';
+    $('#labelSizeControl').style.display=selected?.kind==='labels'||tool==='label'?'':'none';
+    $('#stationTransferControl').hidden=!['stations','railStations'].includes(selected?.kind);
+    $('#roundaboutSizeControl').hidden=selected?.kind!=='roundabouts';
+    if(selected?.kind==='roundabouts')$('#roundaboutSize').value=canonicalRoundaboutPreset(d.preset);
+    $('#stationTypeLabel').textContent=selected?.kind==='railStations'?'火车站属性':'地铁站属性';
+    $('#stationTransfer').parentElement.hidden=selected?.kind==='railStations';
+    if(selected?.kind==='stations')$('#stationTransfer').checked=stationIsTransfer(d);
+    $('#extensionControl').hidden=!['roads','buses','metros','railways'].includes(selected?.kind);
+    $('#rerouteControl').hidden=!['roads','buses','metros','railways'].includes(selected?.kind);
+    $('#boundaryControl').hidden=!boundaryKinds.includes(selected?.kind);$('#applyStyle').disabled=!selected||selected.kind==='roundabouts';
+    loadTransitLabelControls(d);loadNaturalControls(d);
+    if(!boundaryEdit){$('#editBoundary').textContent='拖动顶点';$('#cancelBoundary').hidden=true;}
+  }
   function loadNaturalControls(d){
     const water=selected?selected.kind==='waters':tool==='water',terrain=selected?selected.kind==='terrains':tool==='terrain';
     $('#waterControl').hidden=!water;$('#terrainControl').hidden=!terrain;
@@ -812,7 +1124,7 @@
     const item=selected;if(!item||!['roads','buses','metros','railways'].includes(item.kind))return;
     const {kind,obj}=item,atStart=side==='start',endpoint=atStart?obj.points[0]:obj.points.at(-1),toolName=kind==='roads'?'road':kind==='buses'?'bus':kind==='railways'?'railway':'metro';if(!endpoint)return;
     let anchor=null;if(kind==='buses'){const level=Number.isFinite(endpoint.level)?endpoint.level:null;anchor=snapToRoad(endpoint,level);if(!anchor){toast('线路端点已不在现有道路上，无法继续延长');return;}}
-    setTool(toolName);extension={kind,obj,side};
+    if(toolName==='road'){$('#roadDrawType').value=roadDrawType='normal';}setTool(toolName);extension={kind,obj,side};
     if(kind==='buses'){setDrawLevel(anchor.level);draft={points:[{x:anchor.x,y:anchor.y,level:anchor.level}],anchor};}
     else{const segmentIndex=atStart?0:Math.max(0,obj.points.length-2);setDrawMode(segmentMode(obj,segmentIndex));setDrawLevel(segmentLevel(obj,segmentIndex));draft={points:[{x:endpoint.x,y:endpoint.y}],segmentModes:[],segmentLevels:[]};}
     loadInspector(obj);$('#toolStatus').textContent=`${toolName==='road'?'道路':toolName==='bus'?'公交':'地铁'}：正在从${atStart?'起点':'终点'}延长，右键完成`;previewDraft(draft.points[0]);
@@ -825,7 +1137,7 @@
     const completed={kind,obj};extension=null;draft=null;cancelPreviewFrame();preview.replaceChildren();selected=completed;setDrawLevel(drawLevel);render();loadInspector(obj);recordHistory();saveLocal(false);toast('线路已延长');
   }
 
-  function startReroute(side){const item=selected;if(!item||!['roads','buses','metros','railways'].includes(item.kind))return;const toolName=item.kind==='roads'?'road':item.kind==='buses'?'bus':item.kind==='railways'?'railway':'metro';setTool(toolName);reroute={kind:item.kind,obj:item.obj,side,stage:side==='middle'?'pick-first':'pick'};selected=item;loadInspector(item.obj);renderSelection();$('#toolStatus').textContent=side==='middle'?`点击原${toolName==='road'?'道路':'线路'}上的修改起始点`:`点击原${toolName==='road'?'道路':'线路'}上的截断点，随后重画${side==='start'?'起点':'终点'}一侧`;}
+  function startReroute(side){const item=selected;if(!item||!['roads','buses','metros','railways'].includes(item.kind))return;const toolName=item.kind==='roads'?'road':item.kind==='buses'?'bus':item.kind==='railways'?'railway':'metro';if(toolName==='road'){$('#roadDrawType').value=roadDrawType='normal';}setTool(toolName);reroute={kind:item.kind,obj:item.obj,side,stage:side==='middle'?'pick-first':'pick'};selected=item;loadInspector(item.obj);renderSelection();$('#toolStatus').textContent=side==='middle'?`点击原${toolName==='road'?'道路':'线路'}上的修改起始点`:`点击原${toolName==='road'?'道路':'线路'}上的截断点，随后重画${side==='start'?'起点':'终点'}一侧`;}
   function retainedAtCut(kind,obj,snap,point,side){const i=snap.segment,a=obj.points[i],b=obj.points[i+1],atA=Math.hypot(point.x-a.x,point.y-a.y)<.1,atB=Math.hypot(point.x-b.x,point.y-b.y)<.1,hasSegments=kind!=='buses',modes=hasSegments?obj.points.slice(0,-1).map((_,index)=>segmentMode(obj,index)):[],levels=hasSegments?obj.points.slice(0,-1).map((_,index)=>segmentLevel(obj,index)):[];if(side==='end'){if(atA)return{points:obj.points.slice(0,i+1),modes:modes.slice(0,i),levels:levels.slice(0,i)};if(atB)return{points:obj.points.slice(0,i+2),modes:modes.slice(0,i+1),levels:levels.slice(0,i+1)};return{points:[...obj.points.slice(0,i+1),point],modes:[...modes.slice(0,i),modes[i]],levels:[...levels.slice(0,i),levels[i]]};}if(atA)return{points:obj.points.slice(i),modes:modes.slice(i),levels:levels.slice(i)};if(atB)return{points:obj.points.slice(i+1),modes:modes.slice(i+1),levels:levels.slice(i+1)};return{points:[point,...obj.points.slice(i+1)],modes:[modes[i],...modes.slice(i+1)],levels:[levels[i],...levels.slice(i+1)]};}
   function rerouteSnapAt(p){const {kind,obj}=reroute,snap=snapToLine(p,obj),threshold=view.w/svg.getBoundingClientRect().width*20;if(!snap||snap.distance>threshold){toast('请点击需要修改的原道路或线路');return null;}const sourcePoint=obj.points[snap.segment],nextPoint=obj.points[snap.segment+1],point={x:snap.x,y:snap.y};if(kind==='buses'){const level=Number.isFinite(sourcePoint?.level)?sourcePoint.level:nextPoint?.level;const anchor=snapToRoad(point,Number.isFinite(level)?level:null);if(!anchor){toast('该位置已不在现有道路上，无法从此处改线');return null;}point.x=anchor.x;point.y=anchor.y;point.level=anchor.level;return{snap,point,anchor,order:snap.segment+snap.t};}return{snap,point,anchor:null,order:snap.segment+snap.t};}
   function beginRerouteDrawing(startData){const {kind,obj,side}=reroute,point=startData.point;if(kind==='buses'){setDrawLevel(startData.anchor.level);draft={points:[{...point}],anchor:startData.anchor};}else{setDrawMode(segmentMode(obj,startData.snap.segment));setDrawLevel(segmentLevel(obj,startData.snap.segment));draft={points:[{...point}],segmentModes:[],segmentLevels:[]};}reroute.stage='draw';$('#toolStatus').textContent=side==='middle'?'绘制新的中间路线，左键点击原路线锁定回接点，再右键完成；Esc 取消':`正在重画${side==='start'?'起点一侧':'终点一侧'}，右键完成，Esc 取消`;previewDraft(point);}
@@ -916,8 +1228,158 @@
     clearWaterDraft();commitNaturalObject('waters',obj,'水体已添加');
   }
   const pointKey=(p,level=p.level??'')=>`${level}:${p.x.toFixed(2)},${p.y.toFixed(2)}`;
-  function snapToRoad(p, preferredLevel=null, excludedRoad=null) { let best=null;const threshold=view.w/svg.getBoundingClientRect().width*20,network=getRoadNetwork(),segments=querySpatial(network,p.x-threshold,p.y-threshold,p.x+threshold,p.y+threshold,preferredLevel);segments.forEach(segment=>{if(segment.road===excludedRoad)return;const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+t*dx,y=a.y+t*dy,distance=Math.hypot(p.x-x,p.y-y);if(!best||distance<best.distance)best={road:segment.road,segment:segment.index,sourceIndex:segment.sourceIndex,level:segment.level,t,x,y,distance};});return best&&best.distance<=threshold?best:null; }
+  function isBusRestricted(road,segmentIndex,t){
+    const order=segmentIndex+t;
+    return (road.busRestrictedSections||[]).some(section=>{
+      const start=section.start.segmentIndex+section.start.t,end=section.end.segmentIndex+section.end.t;
+      return order>start+.0001&&order<end-.0001;
+    });
+  }
+  function busCanUseRoad(road){return !(road.roadClass==='expressway'&&road.expresswayRole!=='service');}
+  function snapToRoad(p, preferredLevel=null, excludedRoad=null) { let best=null;const threshold=view.w/svg.getBoundingClientRect().width*20,network=getRoadNetwork(),segments=querySpatial(network,p.x-threshold,p.y-threshold,p.x+threshold,p.y+threshold,preferredLevel);segments.forEach(segment=>{if(segment.road===excludedRoad||!busCanUseRoad(segment.road))return;const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+t*dx,y=a.y+t*dy,distance=Math.hypot(p.x-x,p.y-y);if(distance>threshold||isBusRestricted(segment.road,segment.index,t))return;if(!best||distance<best.distance)best={road:segment.road,segment:segment.index,sourceIndex:segment.sourceIndex,level:segment.level,t,x,y,distance};});return best&&best.distance<=threshold?best:null; }
   function snapToLine(p, line, preferredLevel = null) { let best=null; const test=(a,b,segment,segmentT=0,segmentSpan=1)=>{const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const localT=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+localT*dx,y=a.y+localT*dy,distance=Math.hypot(p.x-x,p.y-y),t=segmentT+localT*segmentSpan;if(!best||distance<best.distance)best={x,y,segment,t,distance};}; for(let i=0;i<line.points.length-1;i++){if(preferredLevel!==null&&segmentLevel(line,i)!==preferredLevel)continue;if(segmentMode(line,i)==='curve'){let a=curvePoint(line.points,i,0);for(let step=1;step<=16;step++){const b=curvePoint(line.points,i,step/16);test(a,b,i,(step-1)/16,1/16);a=b;}}else test(line.points[i],line.points[i+1],i);}return best; }
+  function expresswayGrade(road){
+    const grade=road.roadClass||'primary';
+    return !road.expresswayRole&&['expressway','primary','secondary'].includes(grade)?grade:null;
+  }
+  function restrictedRoadEdge(segment,from,to){
+    const low=segment.index+Math.min(from,to),high=segment.index+Math.max(from,to);
+    return (segment.road.busRestrictedSections||[]).some(({start,end})=>high>start.segmentIndex+start.t+.0001&&low<end.segmentIndex+end.t-.0001);
+  }
+  function pointOnRoutingSegment(segment,t){return{x:segment.a.x+(segment.b.x-segment.a.x)*t,y:segment.a.y+(segment.b.y-segment.a.y)*t};}
+  function expresswayAnchorAt(point,target=null){
+    if(!visible('roads'))return null;
+    const threshold=Math.max(4,view.w/Math.max(1,svg.getBoundingClientRect().width)*20);
+    const segments=querySpatial(getRoadNetwork(),point.x-threshold,point.y-threshold,point.x+threshold,point.y+threshold,target?.level??null);
+    let best=null;
+    for(const segment of segments){
+      if(!lineVisible('roads',segment.road)||!levelVisible(segment.level)||target?.kind==='roads'&&target.id!==segment.road.id)continue;
+      const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)continue;
+      const t=clamp(((point.x-a.x)*dx+(point.y-a.y)*dy)/len2,0,1),p=pointOnRoutingSegment(segment,t),distance=Math.hypot(point.x-p.x,point.y-p.y);
+      if(distance<=threshold&&(!best||distance<best.distance))best={...p,road:segment.road,segment:segment.index,t,distance};
+    }
+    return best;
+  }
+  function expresswayGeometry(first,last){
+    const grade=expresswayGrade(first.road);
+    if(!grade||expresswayGrade(last.road)!==grade)return null;
+    const route=routeAlongRoads(first,last,grade);if(!route)return null;
+    const points=[],parts=[];
+    let length=0;
+    for(const {segment,from,to} of route.steps){
+      if(!segment||Math.abs(to-from)<.00001)continue;
+      const road=segment.road,start={segmentIndex:segment.index,t:from},end={segmentIndex:segment.index,t:to};
+      const a=pointOnRoutingSegment(segment,from),b=pointOnRoutingSegment(segment,to);
+      length+=Math.hypot(b.x-a.x,b.y-a.y);
+      if(!points.length)points.push(a);
+      let part=parts.at(-1);
+      if(!part||part.road!==road||Math.abs(part.end.segmentIndex+part.end.t-start.segmentIndex-start.t)>.0001){
+        const width=Number(road.width)>0?Number(road.width):roadClassStyles[grade].width;
+        part={road,start,end,first:points.length-1,segmentLevels:[],width,serviceWidth:Math.max(2,Math.min(4,width*.2))};parts.push(part);
+      }
+      part.end=end;part.segmentLevels.push(segment.level);points.push(b);part.last=points.length-1;
+    }
+    if(length<8)return null;
+    const offsets=[];
+    for(const part of parts){
+      const offset=part.width/2+part.serviceWidth/2+1.5;
+      for(let index=part.first;index<=part.last;index++)offsets[index]=Math.max(offsets[index]||0,offset);
+    }
+    const sides=[-1,1].map(side=>offsetRoadPoints(points,offsets.map(offset=>offset*side)));
+    return parts.map(part=>({...part,points:points.slice(part.first,part.last+1),sides:sides.map(side=>side.slice(part.first,part.last+1))}));
+  }
+  function createExpresswaySection(parts){
+    for(const {road,start,end,width,points,segmentLevels,sides,serviceWidth} of parts){
+      const main={id:ids(),name:road.name?road.name+'快速路':'',color:roadClassStyles.expressway.color,width,roadClass:'expressway',expresswayRole:'main',expresswaySourceRoadId:road.id,points,segmentLevels};
+      const ordered=start.segmentIndex+start.t<=end.segmentIndex+end.t?{start,end}:{start:end,end:start};
+      road.busRestrictedSections=[...(road.busRestrictedSections||[]),{...ordered,mainId:main.id}];
+      const serviceRoads=sides.map((side,index)=>({id:ids(),name:road.name?road.name+'辅路':'',color:roadClassStyles.secondary.color,width:serviceWidth,roadClass:'secondary',expresswayRole:'service',expresswayFor:main.id,expresswaySourceRoadId:road.id,expresswaySide:index?1:-1,labelPosition:road.labelPosition||'inside',points:side,segmentLevels:segmentLevels.map(()=>0)}));
+      data.roads.push(main,...serviceRoads);
+    }
+    invalidateNetwork('roads');render();recordHistory();saveLocal(false);
+    toast('已沿所选道路生成快速路和两侧地面辅路');
+  }
+  const expresswayHint='快速路区间：沿同等级道路连续点击，右键完成；Esc 取消';
+  function clearExpresswayPreview(){
+    expresswayPointerPoint=null;
+    if(expresswayPreviewFrame)cancelAnimationFrame(expresswayPreviewFrame);
+    expresswayPreviewFrame=0;preview.replaceChildren();
+  }
+  function cancelExpresswayDraft(){
+    if(expresswayDraft||expresswayPreviewFrame)clearExpresswayPreview();
+    expresswayDraft=null;
+    $('#expresswayDrawStatus').textContent='在相连的同等级道路上连续点击；小路不可用。右键完成。';
+    if(tool==='road'&&roadDrawType==='expressway')$('#toolStatus').textContent=expresswayHint;
+  }
+  function expresswayRange(part){
+    const a=part.start.segmentIndex+part.start.t,b=part.end.segmentIndex+part.end.t;
+    return {low:Math.min(a,b),high:Math.max(a,b)};
+  }
+  function expresswayPartsOverlap(existing,candidate){
+    return candidate.some(part=>existing.some(item=>{
+      if(item.road!==part.road)return false;
+      const a=expresswayRange(item),b=expresswayRange(part);
+      return Math.min(a.high,b.high)-Math.max(a.low,b.low)>.0001;
+    }));
+  }
+  function appendExpresswayParts(existing,added){
+    const result=[...existing.map(part=>({...part,points:[...part.points],segmentLevels:[...part.segmentLevels],sides:part.sides.map(side=>[...side])}))];
+    for(const part of added){
+      const last=result.at(-1),contiguous=last&&last.road===part.road&&Math.hypot(last.points.at(-1).x-part.points[0].x,last.points.at(-1).y-part.points[0].y)<.1;
+      if(!contiguous){result.push(part);continue;}
+      last.points.push(...part.points.slice(1));last.segmentLevels.push(...part.segmentLevels);last.end=part.end;
+      part.sides.forEach((side,index)=>last.sides[index].push(...side.slice(1)));last.last=last.points.length-1;
+    }
+    return result;
+  }
+  function finishExpresswayDraft(){
+    if(!expresswayDraft?.parts.length){cancelExpresswayDraft();toast('请先沿道路至少绘制一段快速路');return;}
+    const parts=expresswayDraft.parts;clearExpresswayPreview();expresswayDraft=null;
+    createExpresswaySection(parts);
+    $('#expresswayDrawStatus').textContent='快速路已创建；可继续绘制下一条';
+  }
+  function handleExpresswayClick(point,target){
+    const anchor=expresswayAnchorAt(point,target);
+    if(!anchor){toast('请点击已有的道路');return;}
+    if(!expresswayGrade(anchor.road)){toast(anchor.road.roadClass==='local'?'小路不能绘制快速路':'请在原有道路上选点，不能从已生成的主线或辅路再升级');return;}
+    if(isBusRestricted(anchor.road,anchor.segment,anchor.t)){toast('该处已升级为快速路，请选择尚未升级的路段');return;}
+    if(!expresswayDraft){
+      expresswayDraft={start:anchor,last:anchor,parts:[]};
+      $('#expresswayDrawStatus').textContent='起点已选；继续在相连的同等级道路上点击转弯点和终点，右键完成。';
+      $('#toolStatus').textContent=expresswayHint;renderExpresswayPreview(point,target);return;
+    }
+    if(expresswayGrade(anchor.road)!==expresswayGrade(expresswayDraft.start.road)){toast('快速路只能沿同一等级的道路连续绘制');return;}
+    const parts=expresswayGeometry(expresswayDraft.last,anchor);
+    if(!parts){toast('未找到可升级的连续区间：请检查路口连接，或将终点选远一些');return;}
+    if(expresswayPartsOverlap(expresswayDraft.parts,parts)){toast('这段道路已在当前快速路草稿中，请继续向前绘制或右键完成');return;}
+    expresswayDraft.parts=appendExpresswayParts(expresswayDraft.parts,parts);expresswayDraft.last=anchor;
+    const count=expresswayDraft.parts.length;
+    $('#expresswayDrawStatus').textContent=`已绘制 ${count} 段原道路；可继续沿相连的同等级道路绘制，右键完成。`;
+    $('#toolStatus').textContent=`快速路：已绘制 ${count} 段，继续左键添加；右键完成`;
+    renderExpresswayPreview(point,target);
+  }
+  function renderExpresswayPreview(point,target){
+    if(!expresswayDraft)return;
+    const anchor=expresswayAnchorAt(point,target);
+    let parts=[];
+    if(anchor&&expresswayGrade(anchor.road)===expresswayGrade(expresswayDraft.start.road)&&!isBusRestricted(anchor.road,anchor.segment,anchor.t)){
+      const candidate=expresswayGeometry(expresswayDraft.last,anchor);
+      if(candidate&&!expresswayPartsOverlap(expresswayDraft.parts,candidate))parts=candidate;
+    }
+    const allParts=[...expresswayDraft.parts,...parts];
+    const group=el('g',{class:'expressway-draft-preview'});
+    for(const part of allParts){
+      group.append(el('polyline',{class:'expressway-preview-line expressway-preview-main',points:pointString(part.points),stroke:roadClassStyles.expressway.color,'stroke-width':Math.max(3,Math.min(6,part.width*.32))}));
+      for(const side of part.sides)group.append(el('polyline',{class:'expressway-preview-line expressway-preview-service',points:pointString(side),stroke:roadClassStyles.secondary.color,'stroke-width':part.serviceWidth}));
+    }
+    group.append(el('circle',{class:'node',cx:expresswayDraft.start.x,cy:expresswayDraft.start.y,r:4}));
+    if(parts.length)group.append(el('circle',{class:'node',cx:anchor.x,cy:anchor.y,r:4}));
+    preview.replaceChildren(group);
+  }
+  function scheduleExpresswayPreview(point,target){
+    expresswayPointerPoint={point,target};if(expresswayPreviewFrame)return;
+    expresswayPreviewFrame=requestAnimationFrame(()=>{expresswayPreviewFrame=0;if(expresswayPointerPoint)renderExpresswayPreview(expresswayPointerPoint.point,expresswayPointerPoint.target);});
+  }
   function inclusiveCrossing(a,b,c,d){const rx=b.x-a.x,ry=b.y-a.y,sx=d.x-c.x,sy=d.y-c.y,den=rx*sy-ry*sx;if(Math.abs(den)<.001)return null;const qx=c.x-a.x,qy=c.y-a.y,t=(qx*sy-qy*sx)/den,u=(qx*ry-qy*rx)/den;return t>=-.001&&t<=1.001&&u>=-.001&&u<=1.001?{x:a.x+t*rx,y:a.y+t*ry}:null;}
   function pointSegmentDistance(p,a,b){const dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy,t=len2?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)):0;return Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));}
   function geometryConflict(a,b){const crossing=inclusiveCrossing(a.a,a.b,b.a,b.b);if(crossing)return crossing;const checks=[{p:a.a,d:pointSegmentDistance(a.a,b.a,b.b)},{p:a.b,d:pointSegmentDistance(a.b,b.a,b.b)},{p:b.a,d:pointSegmentDistance(b.a,a.a,a.b)},{p:b.b,d:pointSegmentDistance(b.b,a.a,a.b)}].sort((x,y)=>x.d-y.d);return checks[0].d<1.5?checks[0].p:null;}
@@ -932,35 +1394,68 @@
     const earlier=roadRoutingSegments(temp).filter(segment=>segment.sourceIndex<tempIndex-1&&segment.level===drawLevel);for(const candidate of candidates)for(const existing of earlier){const hit=geometryConflict(candidate,existing),station=hit&&(kind==='metro'?isStationPoint(hit,'stations'):kind==='railway'&&isStationPoint(hit,'railStations'));if(hit&&!station)return `同一条${rule.label}不能在同层自相交`;}
     return null;
   }
-  function buildBusGraph(tolerance) {
+  function buildRoadGraph(tolerance,grade=null) {
     // Fixed junctions are cached; the two route endpoints are attached per search.
-    const network=getRoadNetwork(),stops=new Map(),nodes=new Map(),edges=new Map(),joins=[];
+    const network=getRoadNetwork(),stops=new Map(),nodes=new Map(),edges=new Map(),joins=[],stopSegments=new Map();
+    const eligible=grade===null?busCanUseRoad:road=>expresswayGrade(road)===grade;
     const segmentKey=(road,index)=>`${road.id}:${index}`;
-    const addStop=(segment,p)=>{const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy,t=len2?((p.x-a.x)*dx+(p.y-a.y)*dy)/len2:0,key=segmentKey(segment.road,segment.index);if(!stops.has(key))stops.set(key,[]);stops.get(key).push({t,p:{x:p.x,y:p.y,level:segment.level}});};
-    network.segments.forEach(segment=>{addStop(segment,segment.a);addStop(segment,segment.b);});
-    data.roads.forEach(road=>{const segments=network.routes.get(road.id)||[];segments.forEach((segment,index)=>{if(index&&segments[index-1].level!==segment.level&&Math.hypot(segments[index-1].b.x-segment.a.x,segments[index-1].b.y-segment.a.y)<.1)joins.push([{...segment.a,level:segments[index-1].level},{...segment.a,level:segment.level}]);});});
-    roadCrossings().same.forEach(({a,b,hit})=>{addStop(a,hit);addStop(b,hit);});
-    data.roads.forEach(road=>road.points.forEach((p,pointIndex)=>{const levels=[...new Set([pointIndex>0?segmentLevel(road,pointIndex-1):null,pointIndex<road.points.length-1?segmentLevel(road,pointIndex):null].filter(v=>v!==null))];levels.forEach(level=>querySpatial(network,p.x-tolerance,p.y-tolerance,p.x+tolerance,p.y+tolerance,level).forEach(segment=>{if(segment.road===road)return;const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+t*dx,y=a.y+t*dy;if(Math.hypot(p.x-x,p.y-y)<=tolerance){addStop(segment,{x,y});joins.push([{x:p.x,y:p.y,level},{x,y,level}]);}}));}));
+    const addStop=(segment,p)=>{const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy,t=len2?((p.x-a.x)*dx+(p.y-a.y)*dy)/len2:0,key=segmentKey(segment.road,segment.index);if(!stops.has(key)){stops.set(key,[]);stopSegments.set(key,segment);}stops.get(key).push({t,p:{x:p.x,y:p.y,level:segment.level}});};
+    network.segments.filter(segment=>eligible(segment.road)).forEach(segment=>{addStop(segment,segment.a);addStop(segment,segment.b);});
+    for(const road of data.roads.filter(eligible))for(const section of road.busRestrictedSections||[])for(const edge of [section.start,section.end]){
+      const segment=network.routes.get(road.id)?.[edge.segmentIndex];if(!segment)continue;
+      addStop({...segment,index:edge.segmentIndex},pointOnRoutingSegment(segment,edge.t));
+    }
+    data.roads.filter(eligible).forEach(road=>{const segments=network.routes.get(road.id)||[];segments.forEach((segment,index)=>{if(index&&segments[index-1].level!==segment.level&&Math.hypot(segments[index-1].b.x-segment.a.x,segments[index-1].b.y-segment.a.y)<.1)joins.push([{...segment.a,level:segments[index-1].level},{...segment.a,level:segment.level}]);});});
+    roadCrossings().same.forEach(({a,b,hit})=>{if(!eligible(a.road)||!eligible(b.road))return;addStop(a,hit);addStop(b,hit);});
+    for(const interchange of grade===null?data.interchanges:[]){
+      const hub={x:interchange.x,y:interchange.y,level:`interchange:${interchange.id}`},seen=new Set();
+      for(const arm of interchange.arms){
+        const road=data.roads.find(item=>item.id===arm.roadId),route=road&&eligible(road)&&graphlessRoute(road,arm.sourceIndex,arm.level,interchange);
+        if(!route||seen.has(route.key))continue;seen.add(route.key);
+        const segment={...route.segment,index:route.index};
+        addStop(segment,interchange);
+        joins.push([{x:interchange.x,y:interchange.y,level:segment.level},{...hub}]);
+      }
+    }
+    data.roads.filter(eligible).forEach(road=>road.points.forEach((p,pointIndex)=>{const levels=[...new Set([pointIndex>0?segmentLevel(road,pointIndex-1):null,pointIndex<road.points.length-1?segmentLevel(road,pointIndex):null].filter(v=>v!==null))];levels.forEach(level=>querySpatial(network,p.x-tolerance,p.y-tolerance,p.x+tolerance,p.y+tolerance,level).forEach(segment=>{if(segment.road===road||!eligible(segment.road))return;const {a,b}=segment,dx=b.x-a.x,dy=b.y-a.y,len2=dx*dx+dy*dy;if(!len2)return;const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/len2)),x=a.x+t*dx,y=a.y+t*dy;if(Math.hypot(p.x-x,p.y-y)<=tolerance){addStop(segment,{x,y});joins.push([{x:p.x,y:p.y,level},{x,y,level}]);}}));}));
     const addNode=p=>{const key=pointKey(p);if(!nodes.has(key))nodes.set(key,{x:p.x,y:p.y,level:p.level});if(!edges.has(key))edges.set(key,[]);return key;};
-    const connect=(a,b)=>{const ak=addNode(a),bk=addNode(b);if(ak===bk)return;const cost=Math.hypot(a.x-b.x,a.y-b.y);edges.get(ak).push({key:bk,cost});edges.get(bk).push({key:ak,cost});};
-    stops.forEach((list,key)=>{const unique=new Map();list.forEach(stop=>unique.set(pointKey(stop.p),stop));const sorted=[...unique.values()].sort((a,b)=>a.t-b.t);stops.set(key,sorted);for(let i=0;i<sorted.length-1;i++)connect(sorted[i].p,sorted[i+1].p);});joins.forEach(([a,b])=>connect(a,b));
+    const connect=(a,b,segment,from,to)=>{const ak=addNode(a),bk=addNode(b);if(ak===bk)return;const cost=Math.hypot(a.x-b.x,a.y-b.y);edges.get(ak).push({key:bk,cost,segment,from,to});edges.get(bk).push({key:ak,cost,segment,from:to,to:from});};
+    stops.forEach((list,key)=>{const unique=new Map();list.forEach(stop=>unique.set(pointKey(stop.p),stop));const sorted=[...unique.values()].sort((a,b)=>a.t-b.t),[roadId,index]=key.split(':'),road=data.roads.find(item=>item.id===roadId),segment=stopSegments.get(key);stops.set(key,sorted);for(let i=0;i<sorted.length-1;i++){const middle=(sorted[i].t+sorted[i+1].t)/2;if(!road||!isBusRestricted(road,Number(index),middle))connect(sorted[i].p,sorted[i+1].p,segment,sorted[i].t,sorted[i+1].t);}});joins.forEach(([a,b])=>connect(a,b));
     return {routes:network.routes,stops,nodes,edges};
   }
 
-  function getBusGraph(){const network=getRoadNetwork(),box=svg.getBoundingClientRect(),tolerance=Math.max(1,view.w/Math.max(1,box.width)*20),key=Math.round(tolerance*10)/10;if(!network.busGraphs.has(key)){if(network.busGraphs.size>=4)network.busGraphs.delete(network.busGraphs.keys().next().value);network.busGraphs.set(key,buildBusGraph(tolerance));}return network.busGraphs.get(key);}
+  function graphlessRoute(road,sourceIndex,level,interchange){
+    const route=roadRoutingSegments(road);let closest=null;
+    route.forEach((segment,index)=>{if(segment.sourceIndex!==sourceIndex||segment.level!==level)return;const distance=pointSegmentDistance(interchange,segment.a,segment.b);if(!closest||distance<closest.distance)closest={segment,index,distance};});
+    return closest&&closest.distance<8?{...closest,key:`${road.id}:${closest.index}`}:null;
+  }
 
-  function routeAlongRoads(from, to) {
+  function getBusGraph(){const network=getRoadNetwork(),box=svg.getBoundingClientRect(),tolerance=Math.max(1,view.w/Math.max(1,box.width)*20),key=Math.round(tolerance*10)/10;if(!network.busGraphs.has(key)){if(network.busGraphs.size>=4)network.busGraphs.delete(network.busGraphs.keys().next().value);network.busGraphs.set(key,buildRoadGraph(tolerance));}return network.busGraphs.get(key);}
+  function getExpresswayGraph(grade){
+    const network=getRoadNetwork();
+    if(!network.expresswayGraphs)network.expresswayGraphs=new Map();
+    if(!network.expresswayGraphs.has(grade))network.expresswayGraphs.set(grade,buildRoadGraph(.05,grade));
+    return network.expresswayGraphs.get(grade);
+  }
+
+  function routeAlongRoads(from,to,grade=null) {
     if(!from||!to)return null;
-    const graph=getBusGraph(),dynamicNodes=new Map(),dynamicEdges=new Map();
+    const graph=grade===null?getBusGraph():getExpresswayGraph(grade),dynamicNodes=new Map(),dynamicEdges=new Map();
     const addDynamicNode=p=>{const key=pointKey(p);if(!graph.nodes.has(key)&&!dynamicNodes.has(key))dynamicNodes.set(key,{x:p.x,y:p.y,level:p.level});if(!dynamicEdges.has(key))dynamicEdges.set(key,[]);return key;};
-    const connectDynamic=(a,b)=>{const ak=addDynamicNode(a),bk=addDynamicNode(b);if(ak===bk)return;const cost=Math.hypot(a.x-b.x,a.y-b.y);dynamicEdges.get(ak).push({key:bk,cost});dynamicEdges.get(bk).push({key:ak,cost});};
-    const attach=snap=>{const segment=graph.routes.get(snap.road.id)?.[snap.segment];if(!segment)return null;const p={x:snap.x,y:snap.y,level:segment.level},key=addDynamicNode(p),dx=segment.b.x-segment.a.x,dy=segment.b.y-segment.a.y,len2=dx*dx+dy*dy,t=len2?((p.x-segment.a.x)*dx+(p.y-segment.a.y)*dy)/len2:0,segmentId=`${snap.road.id}:${snap.segment}`,list=graph.stops.get(segmentId)||[];let previous=null,next=null;for(const stop of list){if(stop.t<=t)previous=stop;if(stop.t>=t&&!next)next=stop;}if(previous)connectDynamic(p,previous.p);if(next)connectDynamic(p,next.p);return {key,p,t,segmentId};};
-    const startStop=attach(from),endStop=attach(to);if(!startStop||!endStop)return null;if(startStop.segmentId===endStop.segmentId)connectDynamic(startStop.p,endStop.p);
+    const connectDynamic=(a,b,segment,from,to)=>{const ak=addDynamicNode(a),bk=addDynamicNode(b);if(ak===bk)return;const cost=Math.hypot(a.x-b.x,a.y-b.y);dynamicEdges.get(ak).push({key:bk,cost,segment,from,to});dynamicEdges.get(bk).push({key:ak,cost,segment,from:to,to:from});};
+    const attach=snap=>{const segment=graph.routes.get(snap.road.id)?.[snap.segment];if(!segment)return null;const p={x:snap.x,y:snap.y,level:segment.level},key=addDynamicNode(p),dx=segment.b.x-segment.a.x,dy=segment.b.y-segment.a.y,len2=dx*dx+dy*dy,t=len2?((p.x-segment.a.x)*dx+(p.y-segment.a.y)*dy)/len2:0,segmentId=`${snap.road.id}:${snap.segment}`,list=graph.stops.get(segmentId)||[];let previous=null,next=null;for(const stop of list){if(stop.t<=t)previous=stop;if(stop.t>=t&&!next)next=stop;}if(previous&&!restrictedRoadEdge({...segment,index:snap.segment},previous.t,t))connectDynamic(p,previous.p,{...segment,index:snap.segment},t,previous.t);if(next&&!restrictedRoadEdge({...segment,index:snap.segment},next.t,t))connectDynamic(p,next.p,{...segment,index:snap.segment},t,next.t);return {key,p,t,segmentId,segment:{...segment,index:snap.segment}};};
+    const startStop=attach(from),endStop=attach(to);if(!startStop||!endStop)return null;if(startStop.segmentId===endStop.segmentId&&!restrictedRoadEdge(startStop.segment,startStop.t,endStop.t))connectDynamic(startStop.p,endStop.p,startStop.segment,startStop.t,endStop.t);
     const start=startStop.key,end=endStop.key,dist=new Map([[start,0]]),prev=new Map(),heap=[];
     const push=(key,cost)=>{heap.push({key,cost});let i=heap.length-1;while(i){const parent=(i-1)>>1;if(heap[parent].cost<=cost)break;heap[i]=heap[parent];i=parent;}heap[i]={key,cost};};
     const pop=()=>{if(!heap.length)return null;const first=heap[0],last=heap.pop();if(heap.length){let i=0;while(true){let child=i*2+1;if(child>=heap.length)break;if(child+1<heap.length&&heap[child+1].cost<heap[child].cost)child++;if(heap[child].cost>=last.cost)break;heap[i]=heap[child];i=child;}heap[i]=last;}return first;};
-    push(start,0);while(heap.length){const current=pop();if(current.cost!==dist.get(current.key))continue;if(current.key===end)break;const neighbors=[...(graph.edges.get(current.key)||[]),...(dynamicEdges.get(current.key)||[])];for(const edge of neighbors){const next=current.cost+edge.cost;if(next<(dist.get(edge.key)??Infinity)){dist.set(edge.key,next);prev.set(edge.key,current.key);push(edge.key,next);}}}
-    if(!dist.has(end))return null;const path=[];for(let key=end;key;key=prev.get(key)){path.unshift(graph.nodes.get(key)||dynamicNodes.get(key));if(key===start)break;}return path[0]&&pointKey(path[0])===start?path:null;
+    push(start,0);while(heap.length){const current=pop();if(current.cost!==dist.get(current.key))continue;if(current.key===end)break;const neighbors=[...(graph.edges.get(current.key)||[]),...(dynamicEdges.get(current.key)||[])];for(const edge of neighbors){const next=current.cost+edge.cost;if(next<(dist.get(edge.key)??Infinity)){dist.set(edge.key,next);prev.set(edge.key,{key:current.key,edge});push(edge.key,next);}}}
+    if(!dist.has(end))return null;
+    const points=[],steps=[];
+    for(let key=end;;){
+      points.push(graph.nodes.get(key)||dynamicNodes.get(key));if(key===start)break;
+      const previous=prev.get(key);steps.push(previous.edge);key=previous.key;
+    }
+    points.reverse();return grade===null?points:{points,steps:steps.reverse()};
   }
   function nextStationNumber(kind, lineId) {
     return (stationRowsByLine(kind).get(lineId)?.length || 0) + 1;
@@ -974,16 +1469,19 @@
     if(reroute?.stage?.startsWith('pick')){pickReroutePoint(p);return;}
     if(reroute?.side==='middle'&&reroute.stage==='ready'){toast('已确定回接位置，请单击右键完成绘制');return;}
     if(tryFinishMiddleReroute(p))return;
+    if(tool==='interchange'){if(!interchangeDraft)beginInterchangeDraft(p);return;}
+    if(tool==='roundabout'){if(!roundaboutDraft)beginRoundaboutDraft(p);return;}
     if (tool === 'select') { if (target) selectObject(target.kind,target.id); else { selected=null; renderSelection(); loadInspector(null); } return; }
-    if (tool === 'eraser') { if (target) { if(target.kind==='transferLinks')removeTransferLink(target.id);else{data[target.kind]=data[target.kind].filter(o=>o.id!==target.id);if(target.kind==='stations')removeTransferLinksForStation(target.id);if(['roads','metros','railways'].includes(target.kind))invalidateNetwork(target.kind);}selected=null;render();recordHistory();saveLocal(false);toast('对象已删除'); } return; }
+    if (tool === 'eraser') { if (target) { if(target.kind==='transferLinks')removeTransferLink(target.id);else{data[target.kind]=data[target.kind].filter(o=>o.id!==target.id);if(target.kind==='stations')removeTransferLinksForStation(target.id);if(['roads','metros','railways'].includes(target.kind))invalidateNetwork(target.kind);if(target.kind==='roads')pruneInterchanges();if(target.kind==='interchanges')invalidateNetwork('roads');}selected=null;render();recordHistory();saveLocal(false);toast('对象已删除'); } return; }
     if (tool === 'station') return createPointObject('stations',p,target?.kind==='metros'?findObject('metros',target.id):null,target?.level??null); if(tool==='railStation')return createPointObject('railStations',p,target?.kind==='railways'?findObject('railways',target.id):null,target?.level??null); if (tool === 'label') return createPointObject('labels',p);
     if (tool === 'bus') { const snap=snapToRoad(p,drawLevel); if (!snap) { toast(`当前附近没有层级 ${drawLevel>0?'+':''}${drawLevel} 的道路`); return; } if (!draft) { draft={points:[{x:snap.x,y:snap.y,level:snap.level}],anchor:snap}; cancelPreviewFrame();previewDraft(snap); return; } const route=routeAlongRoads(draft.anchor,snap); if (!route) { toast('两处道路未通过同层路口或匝道连通'); return; } draft.points.push(...route.slice(1)); draft.anchor=snap; cancelPreviewFrame();previewDraft(snap); return; }
     if (tool==='metro') { const station=target?.kind==='stations'?findObject('stations',target.id):null,point=station?{x:station.x,y:station.y,stationId:station.id}:p,conflict=validateNewSegment('metro',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
     if (tool==='railway') { const station=target?.kind==='railStations'?findObject('railStations',target.id):null,point=station?{x:station.x,y:station.y,stationId:station.id}:p,conflict=validateNewSegment('railway',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
+    if(tool==='road'&&roadDrawType==='expressway'){handleExpresswayClick(p,target);return;}
     if (tool==='road') { const snap=snapToRoad(p,drawLevel,reroute?.kind==='roads'?reroute.obj:null),point=snap?{x:snap.x,y:snap.y}:p,conflict=validateNewSegment('road',point);if(conflict){toast(conflict);return;}addDraftPoint(point);cancelPreviewFrame();previewDraft(point);return; }
     if(polygonTools.includes(tool)){if(!draft){if(tool==='terrain'||buildingTools.includes(tool))beginNaturalObject();draft={points:[p]};}else draft.points.push(p);cancelPreviewFrame();previewDraft(p);}
   });
-  svg.addEventListener('contextmenu', e => { if(tool==='transfer'){e.preventDefault();finishTransferPair();return;} if(tool==='water'){e.preventDefault();finishWaterDraft();return;} if (['road','bus','metro','railway',...polygonTools].includes(tool)) { e.preventDefault();if(!boundaryEdit)finishDraft(); } });
+  svg.addEventListener('contextmenu', e => { if(tool==='road'&&roadDrawType==='expressway'){e.preventDefault();finishExpresswayDraft();return;}if(tool==='interchange'&&interchangeDraft){e.preventDefault();cancelInterchangeDraft();return;}if(tool==='roundabout'&&roundaboutDraft){e.preventDefault();cancelRoundaboutDraft();return;}if(tool==='transfer'){e.preventDefault();finishTransferPair();return;} if(tool==='water'){e.preventDefault();finishWaterDraft();return;} if (['road','bus','metro','railway',...polygonTools].includes(tool)) { e.preventDefault();if(!boundaryEdit)finishDraft(); } });
   svg.addEventListener('pointerdown', e => {
     if(tool==='pan'&&e.button===0&&!spacePanning){panning={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,view:{...view},moved:false};viewport.setPointerCapture(e.pointerId);e.preventDefault();return;}
     if(beginBuildingTransform(e))return;
@@ -996,14 +1494,15 @@
   function applyPendingPan(){const position=pendingPanPosition;pendingPanPosition=null;if(!panning||!position)return;const box=svg.getBoundingClientRect(),dx=(position.clientX-panning.clientX)*panning.view.w/box.width,dy=(position.clientY-panning.clientY)*panning.view.h/box.height;view.x=panning.view.x-dx;view.y=panning.view.y-dy;panning.moved=panning.moved||Math.abs(position.clientX-panning.clientX)>2||Math.abs(position.clientY-panning.clientY)>2;viewport.classList.add('panning');applyView();}
   function schedulePan(clientX,clientY){pendingPanPosition={clientX,clientY};if(panFrame)return;panFrame=requestAnimationFrame(()=>{panFrame=0;applyPendingPan();});}
   function flushPan(){if(panFrame)cancelAnimationFrame(panFrame);panFrame=0;applyPendingPan();}
-  viewport.addEventListener('pointermove', e => { if(buildingTransform)moveBuildingTransform(e);else if(waterDraft?.pointerId!=null)moveWaterStroke(e);else if(labelDrag)moveLabel(e);else if(boundaryEdit&&boundaryEdit.dragIndex!==null){boundaryEdit.points[boundaryEdit.dragIndex]=toMap(e);renderSelection();}else if(panning)schedulePan(e.clientX,e.clientY);else if(buildingTools.includes(tool)&&!boundaryEdit&&$('#buildingShape').value!=='custom')scheduleBuildingPreview(toMap(e));else if(draft&&reroute?.stage!=='ready')scheduleDraftPreview(e.clientX,e.clientY); });
+  viewport.addEventListener('pointermove', e => { if(buildingTransform)moveBuildingTransform(e);else if(waterDraft?.pointerId!=null)moveWaterStroke(e);else if(labelDrag)moveLabel(e);else if(boundaryEdit&&boundaryEdit.dragIndex!==null){boundaryEdit.points[boundaryEdit.dragIndex]=toMap(e);renderSelection();}else if(panning)schedulePan(e.clientX,e.clientY);else if(tool==='road'&&roadDrawType==='expressway'&&expresswayDraft)scheduleExpresswayPreview(toMap(e),hit(e));else if(buildingTools.includes(tool)&&!boundaryEdit&&$('#buildingShape').value!=='custom')scheduleBuildingPreview(toMap(e));else if(draft&&reroute?.stage!=='ready')scheduleDraftPreview(e.clientX,e.clientY); });
   viewport.addEventListener('pointerleave',()=>{if(buildingTools.includes(tool)&&!draft&&!boundaryEdit){buildingPreviewPoint=null;cancelPreviewFrame();preview.replaceChildren();}});
+  viewport.addEventListener('pointerleave',()=>{if(expresswayDraft){preview.replaceChildren();expresswayPointerPoint=null;if(expresswayPreviewFrame){cancelAnimationFrame(expresswayPreviewFrame);expresswayPreviewFrame=0;}}});
   viewport.addEventListener('lostpointercapture',e=>stopWaterStroke(e,true));
   function endPan(){flushPan();const active=panning,moved=active?.moved;if(active?.pointerId!==undefined)viewport.releasePointerCapture?.(active.pointerId);if(moved){suppressClick=true;setTimeout(()=>suppressClick=false,0);}panning=null;viewport.classList.remove('panning');if(moved)scheduleViewportRender(0);}
   function endPointer(e){if(cancelledBuildingPointer===e.pointerId){cancelledBuildingPointer=null;setTimeout(()=>suppressClick=false,0);return;}if(buildingTransform){if(e.pointerId===buildingTransform.pointerId)finishBuildingTransform(e.type==='pointercancel');return;}if(waterDraft?.pointerId!=null){stopWaterStroke(e,e.type==='pointercancel');return;}if(labelDrag){const active=labelDrag;viewport.releasePointerCapture?.(active.pointerId);finishLabelDrag();return;}if(boundaryEdit&&boundaryEdit.dragIndex!==null){viewport.releasePointerCapture?.(boundaryEdit.pointerId);boundaryEdit.dragIndex=null;return;}endPan();}
   svg.addEventListener('pointerdown',()=>{if(cancelledBuildingPointer!==null){cancelledBuildingPointer=null;suppressClick=false;}},true);
   svg.addEventListener('pointerup',endPointer);svg.addEventListener('pointercancel',endPointer);viewport.addEventListener('pointerup',endPointer);viewport.addEventListener('pointercancel',endPointer);document.addEventListener('pointerup',endPointer);document.addEventListener('pointercancel',endPointer);
-  viewport.addEventListener('wheel',e=>{e.preventDefault();if(buildingTransform)return;const p=toMap(e),delta=clamp(e.deltaY,-160,160),target=zoomPercent()*Math.exp(-delta*.0018);setZoom(target,p);},{passive:false});
+  viewport.addEventListener('wheel',e=>{if(e.target.closest?.('#interchangeControl'))return;e.preventDefault();if(buildingTransform)return;const p=toMap(e),delta=clamp(e.deltaY,-160,160),target=zoomPercent()*Math.exp(-delta*.0018);setZoom(target,p);},{passive:false});
   viewport.addEventListener('lostpointercapture',e=>{if(buildingTransform?.pointerId===e.pointerId)finishBuildingTransform(true);});
   window.addEventListener('blur',()=>finishBuildingTransform(true));
   document.addEventListener('keydown',e=>{if(buildingTransform&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finishBuildingTransform(true);}},true);
@@ -1048,11 +1547,37 @@
   document.querySelectorAll('[data-pan]').forEach(button=>button.addEventListener('click',()=>button.dataset.pan==='center'?resetView():panView(button.dataset.pan)));
   document.querySelectorAll('.tool').forEach(b=>b.addEventListener('click',()=>setTool(b.dataset.tool)));
   document.querySelectorAll('[data-draw-mode]').forEach(b=>b.addEventListener('click',()=>setDrawMode(b.dataset.drawMode)));
+  $('#interchangeArmList').addEventListener('change',event=>{
+    const input=event.target.closest?.('[data-interchange-arm-index]');if(!input||!interchangeDraft)return;
+    const {selected}=interchangeDraft,index=Number(input.dataset.interchangeArmIndex);
+    if(input.checked){if(!selected.has(index)&&selected.size>=MAX_INTERCHANGE_ARMS){input.checked=false;return;}selected.add(index);}
+    else selected.delete(index);
+    updateInterchangePickerSelection();renderInterchangeDraftPreview();
+  });
+  $('#confirmInterchange').addEventListener('click',finishInterchangeDraft);
+  $('#cancelInterchange').addEventListener('click',cancelInterchangeDraft);
+  $('#roundaboutPreset').addEventListener('change',()=>{if(roundaboutDraft){roundaboutDraft.preset=$('#roundaboutPreset').value;renderRoundaboutDraft();}});
+  $('#confirmRoundabout').addEventListener('click',finishRoundaboutDraft);
+  $('#cancelRoundabout').addEventListener('click',cancelRoundaboutDraft);
+  initializeCityStyleOptions();
+  $('#roundaboutSize').addEventListener('change',event=>{
+    if(selected?.kind!=='roundabouts'||!Object.hasOwn(roundaboutPresets,event.target.value))return;
+    selected.obj.preset=event.target.value;delete selected.obj.scale;
+    render();recordHistory();saveLocal(false);
+  });
+  $('#roadDrawType').addEventListener('change',event=>{
+    roadDrawType=event.target.value;cancelExpresswayDraft();draft=null;extension=null;reroute=null;cancelPreviewFrame();preview.replaceChildren();
+    const expressway=roadDrawType==='expressway';
+    $('#drawModeControl').hidden=expressway;$('#levelControl').hidden=expressway;
+    if(tool==='road')$('#toolStatus').textContent=expressway?expresswayHint:'道路：逐段设置直曲与层级，右键结束';
+  });
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&expresswayDraft)cancelExpresswayDraft();});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&roundaboutDraft)cancelRoundaboutDraft();else if(!event.target.matches('input,select,textarea,button')&&event.key.toLowerCase()==='o')setTool('roundabout');});
   $('#levelUp').addEventListener('click',()=>setDrawLevel(drawLevel+1));$('#levelDown').addEventListener('click',()=>setDrawLevel(drawLevel-1));
   $('#extendStart').addEventListener('click',()=>startExtension('start'));$('#extendEnd').addEventListener('click',()=>startExtension('end'));
   $('#rerouteStart').addEventListener('click',()=>startReroute('start'));$('#rerouteEnd').addEventListener('click',()=>startReroute('end'));$('#rerouteMiddle').addEventListener('click',()=>startReroute('middle'));
   $('#editBoundary').addEventListener('click',()=>boundaryEdit?finishBoundaryEdit():startBoundaryEdit());$('#cancelBoundary').addEventListener('click',cancelBoundaryEdit);
-    document.addEventListener('keydown',e=>{ if(e.code==='Space'&&!e.target.matches('input,select,button')){e.preventDefault();spacePanning=true;viewport.classList.add('space-pan');return;}if (e.target.matches('input,select')) return; const key=e.key.toLowerCase(),keys={v:'select',p:'pan',r:'road',b:'bus',m:'metro',t:'metro',f:'railway',s:'station',h:'railStation',g:'building',d:'buildingArea',a:'area',l:'label',e:'eraser'}; if (keys[key]) setTool(keys[key]); if(['road','metro','railway'].includes(tool)&&key==='c')setDrawMode('curve');if(['road','metro','railway'].includes(tool)&&key==='x')setDrawMode('line');if(['road','bus','metro','railway'].includes(tool)&&e.key==='ArrowUp'){e.preventDefault();setDrawLevel(drawLevel+1);}if(['road','bus','metro','railway'].includes(tool)&&e.key==='ArrowDown'){e.preventDefault();setDrawLevel(drawLevel-1);} if (e.key==='Escape') { const wasEditing=!!extension||!!reroute;if(boundaryEdit)cancelBoundaryEdit();transferPairPick=null;transferDraft=null;draft=null;extension=null;reroute=null;cancelPreviewFrame();preview.replaceChildren();if(wasEditing)setDrawLevel(drawLevel); } if ((e.key==='Delete'||e.key==='Backspace')&&selected){const kind=selected.kind;if(kind==='transferLinks')removeTransferLink(selected.obj.id);else{data[kind]=data[kind].filter(o=>o.id!==selected.obj.id);if(kind==='stations')removeTransferLinksForStation(selected.obj.id);if(['roads','metros','railways'].includes(kind))invalidateNetwork(kind);}boundaryEdit=null;reroute=null;selected=null;render();recordHistory();saveLocal(false);} });
+    document.addEventListener('keydown',e=>{ if(e.code==='Space'&&!e.target.matches('input,select,button')){e.preventDefault();spacePanning=true;viewport.classList.add('space-pan');return;}if (e.target.matches('input,select')&&e.key!=='Escape') return; const key=e.key.toLowerCase(),keys={v:'select',p:'pan',r:'road',b:'bus',m:'metro',t:'metro',f:'railway',i:'interchange',s:'station',h:'railStation',g:'building',d:'buildingArea',a:'area',l:'label',e:'eraser'}; if (keys[key]) setTool(keys[key]); if(['road','metro','railway'].includes(tool)&&key==='c')setDrawMode('curve');if(['road','metro','railway'].includes(tool)&&key==='x')setDrawMode('line');if(['road','bus','metro','railway'].includes(tool)&&e.key==='ArrowUp'){e.preventDefault();setDrawLevel(drawLevel+1);}if(['road','bus','metro','railway'].includes(tool)&&e.key==='ArrowDown'){e.preventDefault();setDrawLevel(drawLevel-1);} if (e.key==='Escape') { const wasEditing=!!extension||!!reroute;if(interchangeDraft)cancelInterchangeDraft();if(boundaryEdit)cancelBoundaryEdit();transferPairPick=null;transferDraft=null;draft=null;extension=null;reroute=null;cancelPreviewFrame();preview.replaceChildren();if(wasEditing)setDrawLevel(drawLevel); } if ((e.key==='Delete'||e.key==='Backspace')&&selected){const kind=selected.kind;if(kind==='transferLinks')removeTransferLink(selected.obj.id);else{data[kind]=data[kind].filter(o=>o.id!==selected.obj.id);if(kind==='stations')removeTransferLinksForStation(selected.obj.id);if(['roads','metros','railways'].includes(kind))invalidateNetwork(kind);if(kind==='roads')pruneInterchanges();if(kind==='interchanges')invalidateNetwork('roads');}boundaryEdit=null;reroute=null;selected=null;render();recordHistory();saveLocal(false);} });
   document.addEventListener('keydown',e=>{if(e.target.matches('input,select,button')||e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==='+'||e.key==='='){e.preventDefault();setZoom(zoomPercent()*1.25);}else if(e.key==='-'||e.key==='_'){e.preventDefault();setZoom(zoomPercent()*.8);}else if(e.key==='0'){e.preventDefault();resetView();}else if(e.key==='Home'){e.preventDefault();fitMap();}});
   document.addEventListener('keyup',e=>{if(e.code==='Space'){spacePanning=false;viewport.classList.remove('space-pan');}});window.addEventListener('blur',()=>{spacePanning=false;viewport.classList.remove('space-pan');finishLabelDrag();endPan();});
   $('#objectWidth').addEventListener('input',e=>$('#widthValue').value=e.target.value); $('#labelSize').addEventListener('input',e=>$('#labelSizeValue').value=e.target.value);$('#transitLabelSize').addEventListener('input',e=>$('#transitLabelSizeValue').value=e.target.value);
@@ -1073,6 +1598,13 @@
   document.addEventListener('keydown',e=>{if(e.key==='Escape')clearWaterDraft();});
   window.addEventListener('blur',()=>stopWaterStroke(null,true));
   $('#roadClass').addEventListener('change',e=>{const style=roadClassStyles[e.target.value];if(!style)return;$('#objectWidth').value=style.width;$('#widthValue').value=style.width;$('#objectColor').value=style.color;});
+  function offsetRoadPoints(points,distance){
+    return points.map((point,index)=>{
+      const before=points[Math.max(0,index-1)],after=points[Math.min(points.length-1,index+1)],dx=after.x-before.x,dy=after.y-before.y,length=Math.hypot(dx,dy)||1;
+      const offset=distance[index];
+      return {x:point.x-dy/length*offset,y:point.y+dx/length*offset};
+    });
+  }
   $('#applyRoadLabelPreset').addEventListener('click',()=>{const position=$('#roadLabelPosition').value;data.roads.forEach(road=>{road.labelPosition=position;});render();recordHistory();saveLocal(false);toast(`已将 ${data.roads.length} 条道路名称设为${position==='inside'?'道路内部':position==='outside-right'?'外侧右边':'外侧左边'}`);});
   $('#applyStyle').addEventListener('click',()=>{
     if(!selected)return;
@@ -1081,7 +1613,7 @@
     else if(kind==='waters'||kind==='terrains')Object.assign(o,naturalStyle(kind==='waters'));
     else{
       o.name=$('#objectName').value.trim();const nextColor=$('#objectColor').value;o.color=nextColor;o.width=+$('#objectWidth').value;o.lineStyle=$('#lineStyle').value;o.size=+$('#labelSize').value;
-      if(kind==='roads'){o.roadClass=$('#roadClass').value;o.labelPosition=$('#roadLabelPosition').value;}
+      if(kind==='roads'){invalidateNetwork('roads');o.roadClass=$('#roadClass').value;o.labelPosition=$('#roadLabelPosition').value;}
       if(['buses','metros','railways'].includes(kind)){o.labelShape=$('#transitLabelShape').value;o.labelColor=nextColor;o.labelTextColor=$('#transitLabelTextColor').value;o.labelSize=+$('#transitLabelSize').value;if(o.labelShape==='line'){o.labelOffsetX=0;o.labelOffsetY=0;o.labelOffsetManual=false;}}
       if(kind==='metros')data.stations.forEach(station=>{if(station.lineIds?.includes(o.id))station.color=nextColor;});
       if(kind==='railways')data.railStations.forEach(station=>{if(station.lineIds?.includes(o.id))station.color=nextColor;});
@@ -1145,6 +1677,11 @@
     map.terrains=map.terrains.filter(o=>typeof o?.id==='string'&&validPoints(o.points)&&validTerrainBoundary(o.points))
       .map(o=>{const terrainType=Object.hasOwn(terrainTypes,o.terrainType)?o.terrainType:'mountain';return {...o,terrainType,color:validColor(o.color,terrainTypes[terrainType].color)};});
     map.buildingAreas=map.buildingAreas.filter(o=>typeof o?.id==='string'&&validPoints(o.points)&&validTerrainBoundary(o.points)).map(obj=>{const areaType=Object.hasOwn(buildingAreaTypes,obj.areaType)?obj.areaType:'general';return {...obj,areaType,color:validColor(obj.color,buildingAreaTypes[areaType].color)};});
+    const roadsById=new Map(map.roads.map(road=>[road.id,road]));
+    map.roundabouts=map.roundabouts.map(item=>({...item,preset:canonicalRoundaboutPreset(item?.preset)})).filter(item=>typeof item?.id==='string'&&Number.isFinite(item.x)&&Number.isFinite(item.y)&&Object.hasOwn(roundaboutPresets,item.preset)&&Number.isFinite(item.level)&&Array.isArray(item.roadIds)&&new Set(item.roadIds).size>=3&&item.roadIds.every(id=>roadsById.has(id))&&item.roadIds.every(id=>roadRoutingSegments(roadsById.get(id)).some(segment=>segment.level===item.level&&pointSegmentDistance(item,segment.a,segment.b)<=Math.max(12,segment.road.width))));
+    map.interchanges=map.interchanges.filter(item=>typeof item?.id==='string'&&Number.isFinite(item.x)&&Number.isFinite(item.y)&&Number.isInteger(item.directionCount)&&item.directionCount>=MIN_INTERCHANGE_ARMS&&item.directionCount<=MAX_INTERCHANGE_ARMS&&Array.isArray(item.arms))
+      .map(item=>({...item,arms:item.arms.filter(arm=>roadsById.has(arm?.roadId)&&Number.isSafeInteger(arm.sourceIndex)&&arm.sourceIndex>=0&&arm.sourceIndex<roadsById.get(arm.roadId).points.length-1&&Number.isFinite(arm.level)&&Number.isFinite(arm.angle))}))
+      .filter(item=>item.arms.length===item.directionCount&&new Set(item.arms.map(arm=>arm.level)).size>=2);
     for(const kind of buildingKinds)map[kind]=map[kind].map(obj=>{
       const normalized={...obj};if(!validBuildingPreset(normalized.buildingPreset))delete normalized.buildingPreset;return normalized;
     });
@@ -1158,7 +1695,7 @@
   function updateHistoryControls(){$('#undoAction').disabled=historyIndex<=0;$('#redoAction').disabled=historyIndex>=history.length-1;}
   function initializeHistory(){history=[historySnapshot()];historyIndex=0;updateHistoryControls();}
   function recordHistory(){const snapshot=historySnapshot();if(history[historyIndex]===snapshot)return;history.splice(historyIndex+1);history.push(snapshot);if(history.length>HISTORY_LIMIT)history.shift();historyIndex=history.length-1;updateHistoryControls();}
-  function restoreHistory(index){if(index<0||index>=history.length)return;const restored=normalizeMap(JSON.parse(history[index]));if(!restored)return;clearWaterDraft();historyIndex=index;data=restored;resetLayerFilters();invalidateNetwork();draft=null;extension=null;reroute=null;boundaryEdit=null;labelDrag=null;transferPairPick=null;transferDraft=null;selected=null;cancelPreviewFrame();preview.replaceChildren();$('#projectTitle').value=data.title;render();loadInspector(null);saveLocal(false);updateHistoryControls();}
+  function restoreHistory(index){if(index<0||index>=history.length)return;const restored=normalizeMap(JSON.parse(history[index]));if(!restored)return;cancelInterchangeDraft();cancelRoundaboutDraft();cancelExpresswayDraft();clearWaterDraft();historyIndex=index;data=restored;resetLayerFilters();invalidateNetwork();draft=null;extension=null;reroute=null;boundaryEdit=null;labelDrag=null;transferPairPick=null;transferDraft=null;selected=null;cancelPreviewFrame();preview.replaceChildren();$('#projectTitle').value=data.title;render();loadInspector(null);saveLocal(false);updateHistoryControls();}
   function undo(){if(historyIndex<=0)return;restoreHistory(historyIndex-1);toast('已撤销');}
   function redo(){if(historyIndex>=history.length-1)return;restoreHistory(historyIndex+1);toast('已重做');}
   function saveLocal(show=true){ data.title=$('#projectTitle').value.trim()||'未命名城市'; localStorage.setItem('fictional-city-map-v1',JSON.stringify(data));if(show)toast('已保存到此浏览器'); }
@@ -1166,9 +1703,9 @@
   $('#undoAction').addEventListener('click',undo);$('#redoAction').addEventListener('click',redo);
   document.addEventListener('keydown',e=>{if(!(e.ctrlKey||e.metaKey)||e.target.matches('input,select,textarea')||e.target.isContentEditable)return;const key=e.key.toLowerCase();if(key==='z'){e.preventDefault();if(e.shiftKey)redo();else undo();}else if(key==='y'){e.preventDefault();redo();}});
   $('#saveMap').addEventListener('click',()=>saveLocal()); $('#projectTitle').addEventListener('change',()=>{saveLocal(false);recordHistory();});
-  $('#newMap').addEventListener('click',()=>{if(!confirm('新建地图会清空当前画布；已保存的本地内容也会被替换。继续吗？'))return;clearWaterDraft();data=newMapData();resetLayerFilters();invalidateNetwork();draft=null;extension=null;reroute=null;boundaryEdit=null;transferPairPick=null;transferDraft=null;cancelPreviewFrame();preview.replaceChildren();$('#projectTitle').value=data.title;selected=null;render();loadInspector(null);recordHistory();saveLocal(false);});
+  $('#newMap').addEventListener('click',()=>{if(!confirm('新建地图会清空当前画布；已保存的本地内容也会被替换。继续吗？'))return;cancelInterchangeDraft();cancelRoundaboutDraft();cancelExpresswayDraft();clearWaterDraft();data=newMapData();resetLayerFilters();invalidateNetwork();draft=null;extension=null;reroute=null;boundaryEdit=null;transferPairPick=null;transferDraft=null;cancelPreviewFrame();preview.replaceChildren();$('#projectTitle').value=data.title;selected=null;render();loadInspector(null);recordHistory();saveLocal(false);});
   $('#exportMap').addEventListener('click',()=>{saveLocal(false);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=`${data.title||'city-map'}.json`;a.click();URL.revokeObjectURL(a.href);toast('地图 JSON 已导出');});
-  $('#importMap').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const v=normalizeMap(JSON.parse(await f.text()));if(!v)throw Error();clearWaterDraft();data=v;resetLayerFilters();invalidateNetwork();draft=null;extension=null;reroute=null;boundaryEdit=null;transferPairPick=null;transferDraft=null;cancelPreviewFrame();preview.replaceChildren();$('#projectTitle').value=v.title;selected=null;render();loadInspector(null);recordHistory();saveLocal(false);toast('地图已导入');}catch{toast('无法读取此地图文件');}e.target.value='';});
+  $('#importMap').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const v=normalizeMap(JSON.parse(await f.text()));if(!v)throw Error();cancelInterchangeDraft();cancelRoundaboutDraft();cancelExpresswayDraft();clearWaterDraft();data=v;resetLayerFilters();invalidateNetwork();draft=null;extension=null;reroute=null;boundaryEdit=null;transferPairPick=null;transferDraft=null;cancelPreviewFrame();preview.replaceChildren();$('#projectTitle').value=v.title;selected=null;render();loadInspector(null);recordHistory();saveLocal(false);toast('地图已导入');}catch{toast('无法读取此地图文件');}e.target.value='';});
   try { const stored=normalizeMap(JSON.parse(localStorage.getItem('fictional-city-map-v1'))); if(stored) { data=stored; $('#projectTitle').value=data.title; } } catch {}
   function initializeInspectorDisclosures(){
     document.querySelectorAll('.layers .layer-details>summary').forEach(summary=>{

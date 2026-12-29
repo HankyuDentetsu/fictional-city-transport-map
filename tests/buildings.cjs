@@ -84,11 +84,45 @@ async function run() {
   await call('Page.navigate',{url:pathToFileURL(path.join(root,'index.html')).href});
   for(let i=0;i<60;i++){await pause(100);if(await js("document.readyState==='complete'&&document.querySelectorAll('.inspector-section-details').length===3"))break;}
   const original={id:'legacy',name:'Legacy',color:'#b7a58d',points:[{x:180,y:180},{x:260,y:180},{x:260,y:240},{x:180,y:240}],hidden:true,textHidden:true,displayLevel:5,labelOffsetX:8,labelOffsetY:12};
-  await importMap({title:'Test City',roads:[],stations:[],labels:[],buildings:[original]});
+  const themeRoad={id:'palette-road',name:'主路',color:'#123456',width:16,points:[{x:100,y:350},{x:500,y:350}]};
+  const themeBuilding={id:'palette-building',color:'#aabbcc',points:original.points};
+  await importMap({title:'Test City',roads:[themeRoad],stations:[],labels:[],buildings:[original,themeBuilding]});
   assert.deepEqual((await saved()).buildings[0],original);
+  const switchTheme=style=>click('#cityStyle [data-city-style="'+style+'"]');
+  await click('[data-tool=style]');
+  assert.equal(await js("document.querySelector('#cityStylePanel').hidden"),false);
+  assert.equal(await js("document.querySelectorAll('#cityStyle button svg').length"),4,'all themes have miniature maps');
+  for(const [style,canvasColor] of [['parchment','#f4ead3'],['night','#17232b'],['blueprint','#164660'],['standard','#f7fbfc']]){
+    await switchTheme(style);
+    assert.equal(await js('document.documentElement.dataset.cityStyle'),style,'theme applies to the interface');
+    assert.equal(await js("localStorage.getItem('fictional-city-style-v1')"),style,'theme preference persists locally');
+    assert.equal(await js("getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()"),canvasColor,'theme changes map canvas appearance');
+    assert.deepEqual((await saved()).buildings[0],original,'theme never overwrites authored object colors or geometry');
+    const colors=await js("['.road-line','.building-shape'].map((selector,index)=>document.querySelector('#mapContent '+selector).getAttribute(index?'fill':'stroke'))");
+    if(style==='standard')assert.deepEqual(colors,[themeRoad.color,themeBuilding.color]);
+    else assert.ok(colors[0]!==themeRoad.color&&colors[1]!==themeBuilding.color,'existing roads and buildings adopt the display palette');
+    assert.deepEqual((await saved()).roads,[themeRoad]);
+    assert.equal((await saved()).buildings[1].color,themeBuilding.color);
+  }
+  await switchTheme('night');await click('[data-tool=road]');
+  assert.equal(await js("document.querySelector('#objectColor').value"),'#8faab5','new roads use the selected theme palette');
+  assert.equal(await js("document.querySelector('#roadLabelPosition').value"),'inside');
+  assert.equal(await js("document.querySelector('[data-tool=road]').nextElementSibling.id"),'roadDrawTypeControl');
+  await click('[data-tool=metro]');
+  assert.equal(await js("document.querySelector('[data-tool=metro]').nextElementSibling.id"),'drawModeControl');
+  await click('[data-tool=bus]');
+  assert.equal(await js("document.querySelector('[data-tool=bus]').nextElementSibling.nextElementSibling.id"),'levelControl');
+  await click('[data-tool=style]');await switchTheme('standard');
+  await click('[data-tool=select]');
+  await importMap({title:'Test City',roads:[],stations:[],labels:[],buildings:[original]});
   assert.deepEqual((await saved()).buildingAreas,[]);
   assert.equal(await js("document.querySelectorAll('[data-layer=buildingAreas]').length"),1);
   assert.equal(await js("Boolean(document.querySelector('#buildingShape option[value=ring]')&&document.querySelector('#buildingShape option[value=cross]'))"),true);
+  assert.equal(await js("document.querySelector('[data-tool=style]').closest('#drawingSidebar')!==null"),true);
+  assert.equal(await js("document.querySelector('#cityStyle').closest('#inspectorSidebar')!==null"),true);
+  assert.equal(await js("document.querySelector('#cityStylePanel').hidden"),true);
+  assert.notEqual(await js("document.querySelector('[data-tool=roundabout] span').textContent"),await js("document.querySelector('[data-tool=station] span').textContent"),'roundabout and metro station use distinct icons');
+  assert.ok(await js("document.querySelector('[data-tool=road]').getBoundingClientRect().height<=31"),'drawing tool rows are vertically compact');
   console.log('PASS legacy geometry, manual level, visibility and label offsets are preserved');
   const physicalDrag=async(start,end)=>{
     await js("window.dragTrace=[];if(!window.dragTraceInstalled){window.dragTraceInstalled=true;for(const type of ['pointerdown','pointermove','pointerup','lostpointercapture'])document.addEventListener(type,e=>window.dragTrace.push([type,e.target.className||e.target.tagName,e.clientX,document.body.className]),true)}");
@@ -276,8 +310,192 @@ async function run() {
   await click('#undoAction');assert.equal((await saved()).buildingAreas.length,roundTrip.buildingAreas.length);
   roundTrip=await saved();await js('window.confirm=()=>true');await click('#newMap');assert.deepEqual((await saved()).buildingAreas,[]);
   await click('#undoAction');assert.deepEqual(await saved(),roundTrip);
+  const crossingRoad=(id,a,b,level)=>({id,name:id,color:'#526b79',width:14,points:[a,b],segmentLevels:[level]});
+  const interchangeFixture={title:'Interchange test',roads:[
+    crossingRoad('a-h',{x:400,y:500},{x:600,y:500},1),crossingRoad('a-v',{x:500,y:400},{x:500,y:600},0),
+    crossingRoad('t-h',{x:600,y:500},{x:800,y:500},1),crossingRoad('t-branch',{x:700,y:500},{x:700,y:600},0),
+    crossingRoad('b-h',{x:900,y:500},{x:1100,y:500},0),crossingRoad('b-v',{x:1000,y:400},{x:1000,y:600},1),crossingRoad('b-d',{x:1000,y:500},{x:1100,y:400},-1),
+    crossingRoad('c-h',{x:400,y:900},{x:600,y:900},0),crossingRoad('c-v',{x:500,y:800},{x:500,y:1000},1),crossingRoad('c-d',{x:400,y:800},{x:600,y:1000},-1),
+    crossingRoad('d-h',{x:1000,y:820},{x:1200,y:820},0),crossingRoad('d-v',{x:1100,y:720},{x:1100,y:920},1),
+    crossingRoad('d-d1',{x:1000,y:720},{x:1200,y:920},-1),crossingRoad('d-d2',{x:1000,y:920},{x:1200,y:720},2)
+  ],stations:[],labels:[]};
+  await importMap(interchangeFixture);assert.equal((await saved()).interchanges.length,0);
+  await click('[data-tool=interchange]');assert.equal(await js("document.querySelector('#interchangeControl').hidden"),true,'picker waits for a junction');
+  await tap([700,500]);assert.equal(await js("document.querySelectorAll('#interchangeArmList input').length"),3);
+  await click('#confirmInterchange');
+  let bridges=(await saved()).interchanges;assert.equal(bridges.length,1);assert.equal(bridges[0].directionCount,3);assert.equal(bridges[0].arms.length,3);
+  await click('[data-layer=interchanges]');assert.equal(await js("document.querySelectorAll('#mapContent [data-kind=interchanges]').length"),0);await click('[data-layer=interchanges]');
+  await tap([500,500]);assert.equal(await js("document.querySelectorAll('#interchangeArmList input').length"),4);await click('#confirmInterchange');assert.equal((await saved()).interchanges.length,2);
+  await tap([500,500]);await click('#confirmInterchange');assert.equal((await saved()).interchanges.length,2,'duplicate bridge is rejected');
+  const branchFixture=await saved();branchFixture.interchanges=[];await importMap(branchFixture);await tap([500,500]);await click('#confirmInterchange');
+  bridges=(await saved()).interchanges;assert.equal(bridges.length,1);assert.equal(bridges[0].directionCount,4);assert.equal(bridges[0].arms.length,4);
+  await tap([1000,500]);assert.equal(await js("document.querySelectorAll('#interchangeArmList input').length"),5);
+  const setArms=async indices=>{const count=await js("document.querySelectorAll('#interchangeArmList input').length");for(let index=0;index<count;index++){const checked=await js('document.querySelector(\'[data-interchange-arm-index="'+index+'"]\').checked');if(checked!==indices.includes(index))await click('[data-interchange-arm-index="'+index+'"]');}};
+  await setArms([0,1]);assert.equal(await js("document.querySelector('#confirmInterchange').disabled"),true,'fewer than three directions cannot be added');
+  await setArms([0,1,2,3]);assert.equal(await js("document.querySelector('#confirmInterchange').disabled"),false);await click('#confirmInterchange');
+  bridges=(await saved()).interchanges;assert.equal(bridges.length,2);assert.equal(bridges[1].directionCount,4);assert.equal(bridges[1].arms.length,4,'five-way junction allows choosing four approaches');
+  await tap([500,900]);assert.equal(await js("document.querySelectorAll('#interchangeArmList input').length"),6);await click('#confirmInterchange');bridges=(await saved()).interchanges;assert.equal(bridges.length,3);assert.equal(bridges[2].arms.length,6);
+
+  const leftResizer=await js("(()=>{const b=document.querySelector('[data-sidebar-resize=left]').getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+80};})()");
+  await physicalDrag(leftResizer,{x:100,y:leftResizer.y});
+  assert.equal(await sidebarWidth('left'),128);
+  await tap([1100,820]);
+  assert.equal(await js("document.querySelectorAll('#interchangeArmList input:checked').length"),8);
+  await click('[data-interchange-arm-index="7"]');
+  assert.match(await js("document.querySelector('#interchangeSelectionCount').textContent"),/已选 7 向/);
+  assert.equal(await js("document.querySelector('#confirmInterchange').disabled"),false,'seven approaches are also valid');
+  await click('[data-interchange-arm-index="7"]');
+  await call('Emulation.setDeviceMetricsOverride',{width:980,height:400,deviceScaleFactor:1,mobile:false});
+  assert.equal(await sidebarWidth('left'),128);
+  const panelLayout=await js(`(()=>{
+    const map=document.querySelector('#mapViewport').getBoundingClientRect(),panel=document.querySelector('#interchangeControl').getBoundingClientRect();
+    const button=document.querySelector('#confirmInterchange').getBoundingClientRect(),list=document.querySelector('#interchangeArmList'),rect=list.getBoundingClientRect();
+    return {within:panel.left>=map.left&&panel.right<=map.right&&panel.top>=map.top&&panel.bottom<=map.bottom&&panel.width>200,
+      buttonVisible:button.bottom<=panel.bottom&&document.elementFromPoint(button.x+button.width/2,button.y+button.height/2)?.id==='confirmInterchange',
+      scrollable:list.scrollHeight>list.clientHeight,scrollPoint:{x:rect.x+rect.width/2,y:rect.y+rect.height/2}};
+  })()`);
+  assert.ok(panelLayout.within&&panelLayout.buttonVisible&&panelLayout.scrollable,JSON.stringify(panelLayout));
+  const viewBeforeScroll=await js("document.querySelector('#mapSvg').getAttribute('viewBox')");
+  await call('Input.dispatchMouseEvent',{type:'mouseWheel',...panelLayout.scrollPoint,deltaX:0,deltaY:300});
+  await pause(100);
+  assert.ok(await js("document.querySelector('#interchangeArmList').scrollTop>0"),'wheel scrolls the approach list');
+  assert.equal(await js("document.querySelector('#mapSvg').getAttribute('viewBox')"),viewBeforeScroll,'wheel over the picker does not zoom the map');
+  await click('#confirmInterchange');
+  bridges=(await saved()).interchanges;assert.equal(bridges.length,4);assert.equal(bridges[3].directionCount,8);assert.equal(bridges[3].arms.length,8);
+  assert.equal(await js("document.querySelector('#interchangeControl').hidden"),true);
+  await call('Emulation.setDeviceMetricsOverride',{width:1600,height:1100,deviceScaleFactor:1,mobile:false});
+
+  const overLimit=await saved();overLimit.interchanges.pop();
+  overLimit.roads.push(crossingRoad('d-extra',{x:1000,y:770},{x:1200,y:870},3));
+  await importMap(overLimit);await tap([1100,820]);
+  assert.equal(await js("document.querySelectorAll('#interchangeArmList input').length"),10);
+  assert.equal(await js("document.querySelectorAll('#interchangeArmList input:checked').length"),0,'large junction explicitly asks for a subset');
+  await setArms([0,1,2,3,4,5,6,7]);assert.equal(await js("document.querySelector('#confirmInterchange').disabled"),false);
+  await click('[data-interchange-arm-index="8"]');
+  assert.equal(await js("document.querySelectorAll('#interchangeArmList input:checked').length"),8,'a ninth approach cannot be selected');
+  await click('#cancelInterchange');
+  const roundaboutFixture={title:'Roundabout test',roads:[
+    crossingRoad('round-h',{x:300,y:300},{x:700,y:300},0),
+    crossingRoad('round-v',{x:500,y:100},{x:500,y:500},0),
+    crossingRoad('round-d1',{x:350,y:150},{x:650,y:450},0),
+    crossingRoad('round-d2',{x:350,y:450},{x:650,y:150},0)
+  ],stations:[],labels:[]};
+  await importMap(roundaboutFixture);
+  await click('[data-tool=roundabout]');
+  assert.equal(await js("document.querySelector('#roundaboutControl').hidden"),false,'roundabout presets are available in the tool');
+  await tap([500,300]);
+  assert.match(await js("document.querySelector('#roundaboutStatus').textContent"),/8 个同层道路方向/);
+  await value('#roundaboutPreset','primary','change');
+  assert.equal(await js("document.querySelector('#previewLayer .roundabout-ring').getAttribute('r')"),'8','primary-road preset is reduced again');
+  assert.equal(await js("document.querySelector('#previewLayer .roundabout-road').getAttribute('stroke')"),'#526b79','roundabout follows connected road color');
+  assert.equal(await js("document.querySelector('#previewLayer .roundabout-road').getAttribute('stroke-width')"),'6','roundabout lane is compact');
+  await click('#confirmRoundabout');
+  let roundabouts=(await saved()).roundabouts;
+  assert.equal(roundabouts.length,1);assert.equal(roundabouts[0].preset,'primary');assert.equal(roundabouts[0].roadIds.length,4);
+  assert.equal(await js("document.querySelectorAll('#mapContent [data-kind=roundabouts]').length"),1);
+  assert.equal(await js("document.querySelector('#roundaboutControl').hidden"),true);
+  await click('[data-layer=roundabouts]');
+  assert.equal(await js("document.querySelectorAll('#mapContent [data-kind=roundabouts]').length"),0,'roundabout layer can be hidden');
+  await click('[data-layer=roundabouts]');
+  await click('[data-tool=select]');
+  await js("document.querySelector('[data-kind=roundabouts]').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+  assert.equal(await js("document.querySelector('#roundaboutSizeControl').hidden"),false,'selected roundabout exposes a size control');
+  assert.deepEqual(await js("Array.from(document.querySelector('#roundaboutSize').options,option=>option.value)"),['primary','secondary','local']);
+  await value('#roundaboutSize','local','change');
+  assert.equal((await saved()).roundabouts[0].preset,'local','roundabout size preset is saved');
+  assert.equal(await js("document.querySelector('#mapContent .roundabout-road').getAttribute('r')"),'4','roundabout redraws at the chosen size');
+  await js('document.activeElement.blur()');
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Delete',code:'Delete'});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Delete',code:'Delete'});
+  assert.equal((await saved()).roundabouts.length,0,'roundabouts can be selected and deleted');
+  await click('#undoAction');assert.equal((await saved()).roundabouts.length,1,'roundabout deletion is undoable');
+  await importMap(await saved());
+  assert.equal((await saved()).roundabouts.length,1,'roundabout survives JSON import/export normalization');
+  const malformedRoundabout=await saved();malformedRoundabout.roundabouts[0].preset='unknown';
+  await importMap(malformedRoundabout);assert.equal((await saved()).roundabouts.length,0,'invalid roundabout presets are discarded on import');
+  const expresswayFixture={title:'Expressway test',roads:[crossingRoad('express-main',{x:350,y:500},{x:650,y:500},2)],stations:[],labels:[]};
+  await importMap(expresswayFixture);
+  await click('[data-tool=road]');
+  assert.equal(await js("document.querySelector('#roadDrawTypeControl').hidden"),false);
+  await value('#roadDrawType','expressway','change');
+  assert.equal(await js("document.querySelector('#drawModeControl').hidden"),true,'expressway mode hides ordinary road controls');
+  await tap([400,500]);
+  assert.match(await js("document.querySelector('#expresswayDrawStatus').textContent"),/终点/);
+  await mouse('mouseMoved',[600,500]);
+  await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.equal(await js("document.querySelectorAll('#previewLayer .expressway-preview-line').length"),3,'expressway preview shows a mainline and two side-road guides');
+  assert.equal(await js("getComputedStyle(document.querySelector('#previewLayer .expressway-preview-main')).strokeDasharray!=='none'"),true,'expressway preview is dashed');
+  await tap([600,500]);
+  assert.equal((await saved()).roads.length,1,'left-clicks only add to the rapid-road draft');
+  assert.match(await js("document.querySelector('#expresswayDrawStatus').textContent"),/右键完成/);
+  await tap([600,500],'right');
+  let expresswayMap=await saved(),sourceRoad=expresswayMap.roads.find(road=>road.id==='express-main');
+  assert.equal(sourceRoad.busRestrictedSections.length,1,'only the selected source-road interval is blocked to buses');
+  let mainRoad=expresswayMap.roads.find(road=>road.expresswayRole==='main');
+  assert.equal(mainRoad.roadClass,'expressway');assert.equal(mainRoad.segmentLevels[0],2);assert.equal(mainRoad.width,14,'expressway mainline preserves the original road width');
+  let serviceRoads=expresswayMap.roads.filter(road=>road.expresswayFor===mainRoad.id);
+  assert.equal(serviceRoads.length,2);assert.deepEqual(serviceRoads.map(road=>road.segmentLevels[0]),[0,0],'elevated main road gets ground-level service roads');
+  assert.ok(serviceRoads.every(road=>road.width<=4),'service lanes stay very narrow');
+  assert.ok(Math.hypot(serviceRoads[0].points[0].x-mainRoad.points[0].x,serviceRoads[0].points[0].y-mainRoad.points[0].y)<12,'service lanes hug the expressway');
+  await click('[data-tool=bus]');await click('#levelUp');await click('#levelUp');
+  await tap([500,500]);assert.equal((await saved()).buses.length,0,'bus cannot snap to the elevated expressway mainline');
+  assert.match(await js("document.querySelector('#toast').textContent"),/没有层级/);
+  await click('#levelDown');await click('#levelDown');
+  const lowerService=serviceRoads.find(road=>road.expresswaySide===-1),serviceY=lowerService.points[0].y;
+  await tap([450,serviceY]);await tap([550,serviceY]);await tap([550,serviceY],'right');
+  assert.equal((await saved()).buses.length,1,'bus can use the generated ground-level service road');
+  await importMap(await saved());assert.equal((await saved()).roads.filter(road=>road.expresswayFor===mainRoad.id).length,2,'service road links persist through JSON import');
+
+  const gradedRoads=[
+    {...crossingRoad('first',{x:240,y:440},{x:460,y:440},0),points:[{x:240,y:440},{x:360,y:440},{x:460,y:380}],roadClass:'primary'},
+    {...crossingRoad('second',{x:460,y:280},{x:460,y:560},0),roadClass:'primary',width:18},
+    {...crossingRoad('other-grade',{x:460,y:320},{x:680,y:320},0),roadClass:'secondary'},
+    {...crossingRoad('local',{x:460,y:540},{x:680,y:540},0),roadClass:'local'},
+    {...crossingRoad('overpass',{x:520,y:385},{x:570,y:560},1),roadClass:'primary'}
+  ];
+  await importMap({...expresswayFixture,roads:gradedRoads});await click('[data-tool=road]');
+  await tap([600,540]);assert.match(await js("document.querySelector('#toast').textContent"),/小路不能/);
+  await tap([270,440]);await tap([360,440]);await tap([610,320]);assert.match(await js("document.querySelector('#toast').textContent"),/同一等级/);
+  await tap([545,470]);assert.match(await js("document.querySelector('#toast').textContent"),/未找到/);
+  assert.equal((await saved()).roads.length,gradedRoads.length);
+  await mouse('mouseMoved',[460,505]);await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.ok(await js("document.querySelectorAll('#previewLayer .expressway-preview-main').length>=2"),'preview covers all same-grade roads in the draft route');
+  await tap([460,505]);
+  assert.equal((await saved()).roads.length,gradedRoads.length,'multi-click rapid-road drawing stays a draft until right-click');
+  await tap([460,505],'right');
+  const connected=await saved(),mains=connected.roads.filter(road=>road.expresswayRole==='main');
+  assert.deepEqual(mains.map(road=>road.expresswaySourceRoadId),['first','second']);
+  assert.deepEqual(mains.map(road=>road.width),[14,18]);
+  assert.ok(mains[0].points.some(point=>point.x===360&&point.y===440),'expressway follows a turn of the original road');
+  assert.deepEqual(mains[0].points.at(-1),mains[1].points[0],'upgraded sections meet at the junction');
+  assert.deepEqual(connected.roads.slice(0,2).map(road=>road.busRestrictedSections.length),[1,1]);
+  await click('#undoAction');assert.deepEqual((await saved()).roads,gradedRoads);
+  await click('#redoAction');assert.deepEqual((await saved()).roads,connected.roads);
+  await importMap(roundaboutFixture);
+  const stressRoads=Array.from({length:180},(_,roadIndex)=>{
+    const y=10000+roadIndex*40,points=Array.from({length:24},(_,index)=>({x:10000+index*16,y}));
+    return {id:'stress-'+roadIndex,name:'',color:'#526b79',width:10,points,segmentLevels:Array(23).fill(0)};
+  });
+  await importMap({...roundaboutFixture,roundabouts:[],roads:[...roundaboutFixture.roads,...stressRoads]});
+  await click('[data-tool=roundabout]');
+  const roundaboutClickStart=Date.now();await tap([500,300]);const roundaboutClickDuration=Date.now()-roundaboutClickStart;
+  assert.ok(roundaboutClickDuration<1000,`nearby roundabout lookup stays responsive with 4,320 distant segments (${roundaboutClickDuration}ms)`);
+  assert.equal(await js("document.querySelector('#roundaboutControl').hidden"),false);
+  await importMap({...overLimit,interchanges:bridges});
+
+  const persisted=await saved();await importMap(persisted);assert.deepEqual((await saved()).interchanges,persisted.interchanges);
+  assert.equal((await saved()).interchanges[3].directionCount,8,'eight-way interchange survives importing');
+  await click('[data-tool=select]');await js("document.querySelector('[data-kind=interchanges][data-id="+JSON.stringify(bridges[1].id)+"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+  assert.equal(await js("document.querySelector('#selectionLayer circle.selected-outline')!==null"),true,'interchange can be selected');
+  await js('document.activeElement.blur()');await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Delete',code:'Delete'});await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Delete',code:'Delete'});
+  assert.equal((await saved()).interchanges.length,3);await click('#undoAction');assert.equal((await saved()).interchanges.length,4);
+  await click('[data-tool=bus]');
+  for(let i=0;i<6;i++)if(await js("document.querySelector('#drawLevelValue').textContent.trim()")!=='地面 0')await click('#levelDown');
+  await tap([425,900]);await click('#levelUp');await tap([500,975]);await tap([500,975],'right');
+  assert.equal((await saved()).buses.length,1,'bus route can cross the interchange between road levels: '+await js("document.querySelector('#toast').textContent"));
+  console.log('PASS 3–8-way interchanges, same-level roundabouts, expressway service roads and bus restrictions, layers, JSON round-trip, deletion/undo and cross-level bus routing');
   assert.deepEqual(errors,[]);
-  await js("document.querySelector('.inspector>section:first-child .inspector-section-details').open=false;document.querySelector('.help .inspector-section-details').open=false;document.querySelector('#inspectorSidebar').scrollTop=0");
+  await js("document.querySelector('.inspector>section:first-of-type .inspector-section-details').open=false;document.querySelector('.help .inspector-section-details').open=false;document.querySelector('#inspectorSidebar').scrollTop=0");
   const screenshot=await call('Page.captureScreenshot',{format:'png'}),screenshotFile=path.join(profile,'interface.png');
   fs.writeFileSync(screenshotFile,Buffer.from(screenshot.data,'base64'));console.log('SCREENSHOT '+screenshotFile);
   console.log('PASS JSON round-trip, reload, fit, deletion, new-map reset and undo; zero runtime exceptions');

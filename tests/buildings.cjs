@@ -123,6 +123,25 @@ async function run() {
   assert.equal(await js("document.querySelector('#cityStylePanel').hidden"),true);
   assert.notEqual(await js("document.querySelector('[data-tool=roundabout] span').textContent"),await js("document.querySelector('[data-tool=station] span').textContent"),'roundabout and metro station use distinct icons');
   assert.ok(await js("document.querySelector('[data-tool=road]').getBoundingClientRect().height<=31"),'drawing tool rows are vertically compact');
+  const stationFixture={title:'Station attachment test',roads:[],metros:[{id:'metro-old',name:'Old',color:'#aa2233',width:8,points:[{x:200,y:200},{x:400,y:200}]}],stations:[{id:'shared-stop',name:'Shared',x:300,y:200,color:'#aa2233',lineId:'metro-old',lineIds:['metro-old'],transfer:true,stationNumber:1}],labels:[]};
+  await importMap(stationFixture);
+  assert.deepEqual((await saved()).stations[0].lineIds,['metro-old']);
+  const reroutedStationMap=await saved();reroutedStationMap.metros[0].points=[{x:200,y:300},{x:400,y:300}];
+  await importMap(reroutedStationMap);
+  let detachedStation=(await saved()).stations[0];
+  assert.deepEqual(detachedStation.lineIds,[],'rerouting off a station clears stale line ownership');
+  assert.equal(detachedStation.lineId,undefined);
+  assert.equal(detachedStation.color,'#d14f51','detached station returns to its station default color');
+  assert.equal(detachedStation.transfer,false,'stale automatic transfer status clears when the station is isolated');
+  const reconnectedMap=await saved();reconnectedMap.metros.push({id:'metro-new',name:'New',color:'#1133cc',width:8,points:[{x:100,y:200},{x:300,y:200},{x:500,y:200}]});
+  reconnectedMap.stations[0].transfer=true;
+  await importMap(reconnectedMap);
+  const reconnectedStation=(await saved()).stations[0];
+  assert.deepEqual(reconnectedStation.lineIds,['metro-new']);
+  assert.equal(reconnectedStation.lineId,'metro-new');
+  assert.equal(reconnectedStation.color,'#1133cc','station adopts the newly attached line color');
+  assert.equal(reconnectedStation.transfer,false,'old automatic transfer state does not survive a single-line reassignment');
+  await importMap({title:'Test City',roads:[],stations:[],labels:[],buildings:[original]});
   console.log('PASS legacy geometry, manual level, visibility and label offsets are preserved');
   const physicalDrag=async(start,end)=>{
     await js("window.dragTrace=[];if(!window.dragTraceInstalled){window.dragTraceInstalled=true;for(const type of ['pointerdown','pointermove','pointerup','lostpointercapture'])document.addEventListener(type,e=>window.dragTrace.push([type,e.target.className||e.target.tagName,e.clientX,document.body.className]),true)}");

@@ -180,7 +180,7 @@
   function stationGroups(kind){
     const lines=kind==='stations'?data.metros:data.railways,stations=data[kind],transferLinks=kind==='stations'?data.transferLinks:null,transferSignature=(transferLinks||[]).map(link=>`${link.a}:${link.b}`).join('|'),cached=stationMembershipCache[kind];
     if(cached&&cached.lines===lines&&cached.stations===stations&&cached.transferLinks===transferLinks&&cached.transferSignature===transferSignature&&cached.lineState.length===lines.length&&cached.stationState.length===stations.length&&lines.every((line,index)=>{const state=cached.lineState[index];return state.line===line&&state.points===line.points&&state.modes===line.segmentModes&&state.levels===line.segmentLevels&&state.elevation===line.elevation&&state.curved===line.curved;})&&stations.every((station,index)=>{const state=cached.stationState[index];return state.station===station&&state.x===station.x&&state.y===station.y&&state.level===station.level&&state.lineId===station.lineId&&state.segmentIndex===station.segmentIndex&&state.lineIds===station.lineIds;}))return cached.groups;
-    const memberships = new Map();
+    const memberships = new Map(),linkedStationIds=new Set((transferLinks||[]).flatMap(link=>[link.a,link.b]));
     const linesById = new Map(lines.map(line => [line.id, line]));
     for (const station of stations) {
       const attachments = new Map();
@@ -241,6 +241,20 @@
           lineIds.some((id, index) => id !== station.lineIds[index])) {
         station.lineIds = lineIds;
       }
+      if(station.lineNumbers){
+        const activeNumbers=Object.fromEntries(Object.entries(station.lineNumbers).filter(([lineId])=>attachments.has(lineId)));
+        if(Object.keys(activeNumbers).length)station.lineNumbers=activeNumbers;
+        else delete station.lineNumbers;
+      }
+      const attachedPrimaryLine=linesById.get(station.lineId);
+      if(attachedPrimaryLine&&primary)station.color=attachedPrimaryLine.color||defaults[kind==='stations'?'station':'railStation'].color;
+      else if(!attachments.size){
+        station.color=defaults[kind==='stations'?'station':'railStation'].color;
+        delete station.lineId;delete station.segmentIndex;delete station.lineLevels;delete station.stationNumber;
+      }
+      station.transfer=station.transferManual===true
+        ? station.transfer===true
+        : lineIds.length>1||linkedStationIds.has(station.id);
       memberships.set(station.id, attachments.keys());
     }
     const neighbors = new Map(stations.map(station => [station.id, []]));
@@ -1617,7 +1631,7 @@
       if(['buses','metros','railways'].includes(kind)){o.labelShape=$('#transitLabelShape').value;o.labelColor=nextColor;o.labelTextColor=$('#transitLabelTextColor').value;o.labelSize=+$('#transitLabelSize').value;if(o.labelShape==='line'){o.labelOffsetX=0;o.labelOffsetY=0;o.labelOffsetManual=false;}}
       if(kind==='metros')data.stations.forEach(station=>{if(station.lineIds?.includes(o.id))station.color=nextColor;});
       if(kind==='railways')data.railStations.forEach(station=>{if(station.lineIds?.includes(o.id))station.color=nextColor;});
-      if(kind==='stations')o.transfer=$('#stationTransfer').checked;
+      if(kind==='stations'){o.transfer=$('#stationTransfer').checked;o.transferManual=true;}
     }
     render();recordHistory();saveLocal(false);toast('样式已应用');
   });
